@@ -415,20 +415,7 @@
             [self showMessage:@"没有可提交的文件" message:[failures componentsJoinedByString:@"\n"]];
             return;
         }
-        NSMutableArray *preview=[NSMutableArray array];
-        NSUInteger shown=MIN(items.count,10);
-        for(NSUInteger i=0;i<shown;i++) {
-            NSDictionary *item=items[i];
-            [preview addObject:[NSString stringWithFormat:@"%@（%.2f MB）",item[@"name"],[item[@"data"] length]/1048576.0]];
-        }
-        if(items.count>shown) [preview addObject:[NSString stringWithFormat:@"另有 %lu 个文件",(unsigned long)(items.count-shown)]];
-        NSString *messageText=[NSString stringWithFormat:@"已读取 %lu 个文件，准备暂存到：%@\n\n%@\n\n确认后会先创建文件 Blob，再把所有成功项目合并为一次提交。",(unsigned long)items.count,directory,[preview componentsJoinedByString:@"\n"]];
-        UIAlertController *review=[UIAlertController alertControllerWithTitle:@"暂存清单" message:messageText preferredStyle:UIAlertControllerStyleAlert];
-        [review addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [review addAction:[UIAlertAction actionWithTitle:@"一次性提交" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-            [self commitBatchItems:items failures:failures totalCount:urls.count message:message];
-        }]];
-        [[self visiblePresenter] presentViewController:review animated:YES completion:nil];
+        [self presentBatchStagingReviewForItems:items failures:failures totalCount:urls.count message:message directory:directory];
         return;
     }
     NSURL *url=urls[index];
@@ -450,6 +437,41 @@
         }
         [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
     }];
+}
+- (void)presentBatchStagingReviewForItems:(NSMutableArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures totalCount:(NSUInteger)totalCount message:(NSString *)message directory:(NSString *)directory {
+    NSMutableArray *rows=[NSMutableArray array];
+    for(NSUInteger i=0;i<items.count;i++) {
+        NSDictionary *item=items[i];
+        double size=[item[@"data"] length]/1048576.0;
+        [rows addObject:[NSString stringWithFormat:@"%lu. %@  ·  %.2f MB\n%@",(unsigned long)(i+1),item[@"name"]?:@"未命名文件",size,item[@"path"]?:@""]];
+    }
+    NSString *detail=[NSString stringWithFormat:@"目标目录：%@\n待提交：%lu 个文件\n\n%@\n\n点选文件可将其移出本次提交。确认后所有文件只会产生一次 Git 提交。",(directory?:@""),(unsigned long)items.count,[rows componentsJoinedByString:@"\n\n"]];
+    UIAlertController *review=[UIAlertController alertControllerWithTitle:@"提交前检查暂存清单" message:detail preferredStyle:UIAlertControllerStyleActionSheet];
+    for(NSUInteger i=0;i<items.count;i++) {
+        NSDictionary *item=items[i];
+        NSString *name=item[@"name"]?:@"未命名文件";
+        NSString *actionTitle=[NSString stringWithFormat:@"移除：%@",name];
+        if(actionTitle.length>52) actionTitle=[[actionTitle substringToIndex:49] stringByAppendingString:@"…"];
+        [review addAction:[UIAlertAction actionWithTitle:actionTitle style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            NSMutableArray *remaining=[items mutableCopy];
+            NSDictionary *removed=remaining[i];
+            [remaining removeObjectAtIndex:i];
+            [failures addObject:[NSString stringWithFormat:@"已移除：%@（未提交）",removed[@"path"]?:name]];
+            if(!remaining.count) {
+                [self showMessage:@"暂存清单为空" message:@"所有文件均已移除，本次没有提交任何内容。"];
+                return;
+            }
+            [self presentBatchStagingReviewForItems:remaining failures:failures totalCount:totalCount message:message directory:directory];
+        }]];
+    }
+    [review addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [review addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"确认并一次性提交（%lu 个）",(unsigned long)items.count] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self commitBatchItems:items failures:failures totalCount:totalCount message:message];
+    }]];
+    UIPopoverPresentationController *pop=review.popoverPresentationController;
+    pop.sourceView=self.view;
+    pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
+    [[self visiblePresenter] presentViewController:review animated:YES completion:nil];
 }
 - (void)commitBatchItems:(NSArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures totalCount:(NSUInteger)totalCount message:(NSString *)message {
     [self showBusy:[NSString stringWithFormat:@"正在暂存 %lu 个文件并一次性提交…",(unsigned long)items.count]];
