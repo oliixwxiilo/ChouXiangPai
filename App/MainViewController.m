@@ -313,14 +313,16 @@ static NSString *XPFileErrorDetails(NSError *error);
         [self showMessage:@"导入失败" message:@"文件选择器没有返回导入副本地址。"];
         return;
     }
+    BOOL importScope=[url startAccessingSecurityScopedResource];
     NSError *attributesError=nil;
     NSDictionary *attributes=[[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:&attributesError];
-    NSLog(@"[ChouXiangPai] Import callback: URL=%@ exists=%d size=%@ attrsError=%@",url.absoluteString,[[NSFileManager defaultManager] fileExistsAtPath:url.path],attributes[NSFileSize]?:@"unknown",attributesError?XPFileErrorDetails(attributesError):@"none");
+    NSLog(@"[ChouXiangPai] Import callback: URL=%@ exists=%d securityScope=%d size=%@ attrsError=%@",url.absoluteString,[[NSFileManager defaultManager] fileExistsAtPath:url.path],importScope,attributes[NSFileSize]?:@"unknown",attributesError?XPFileErrorDetails(attributesError):@"none");
     NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"imported-file";
     NSString *snapshotName=[NSString stringWithFormat:@"XPP-import-%@-%@",NSUUID.UUID.UUIDString,name];
     NSURL *snapshotURL=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:snapshotName]];
     NSError *copyError=nil;
     BOOL copied=[[NSFileManager defaultManager] copyItemAtURL:url toURL:snapshotURL error:&copyError];
+    if(importScope) [url stopAccessingSecurityScopedResource];
     if(!copied) {
         NSString *message=[NSString stringWithFormat:@"导入副本：%@\n源 URL：%@\n文件存在：%d\n\n%@",name,url.absoluteString,[[NSFileManager defaultManager] fileExistsAtPath:url.path],XPFileErrorDetails(copyError)];
         [self showMessage:@"导入副本复制失败" message:message];
