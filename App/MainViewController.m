@@ -261,11 +261,15 @@
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    SEL actions[]={@selector(configureRepository:),@selector(chooseDeb:),@selector(chooseIcon:),@selector(browseRepository:),@selector(manageMetadata:),@selector(checkBuildStatus:)};
     NSInteger index=indexPath.section*3+indexPath.row;
-    IMP implementation=[self methodForSelector:actions[index]];
-    void (*invoke)(id,SEL,id)=(void *)implementation;
-    invoke(self,actions[index],nil);
+    switch(index) {
+        case 0: [self configureRepository:nil]; break;
+        case 1: [self chooseDeb:nil]; break;
+        case 2: [self chooseIcon:nil]; break;
+        case 3: [self browseRepository:nil]; break;
+        case 4: [self manageMetadata:nil]; break;
+        case 5: [self checkBuildStatus:nil]; break;
+    }
 }
 - (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil]; }
 - (void)configureRepository:(id)specifier {
