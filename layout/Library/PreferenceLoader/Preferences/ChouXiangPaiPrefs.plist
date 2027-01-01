@@ -6,6 +6,7 @@
   <dict>
     <key>bundle</key><string>ChouXiangPaiPrefs</string>
     <key>cell</key><string>PSLinkCell</string>
+    <key>isController</key><true/>
     <key>label</key><string>抽象派</string>
   </dict>
 </dict>
