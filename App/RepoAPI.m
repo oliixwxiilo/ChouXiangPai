@@ -10,6 +10,7 @@ static NSString * const XPBranch = @"main";
 @property(nonatomic, copy, readwrite) NSString *owner;
 @property(nonatomic, copy, readwrite) NSString *repository;
 @property(nonatomic, copy, readwrite) NSString *branch;
+- (void)stageBatchItems:(NSArray<NSDictionary *> *)items index:(NSUInteger)index entries:(NSMutableArray<NSDictionary *> *)entries results:(NSMutableArray<NSDictionary *> *)results seenPaths:(NSMutableSet<NSString *> *)seenPaths message:(NSString *)message completion:(void (^)(NSArray<NSDictionary *> *,NSError *))completion;
 @end
 
 @implementation XPPRepoAPI
