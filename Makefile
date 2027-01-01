@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 APPLICATION_NAME = ChouXiangPai
 ChouXiangPai_FILES = App/main.m App/MainViewController.m App/RepoAPI.m
 ChouXiangPai_FRAMEWORKS = UIKit Foundation UniformTypeIdentifiers Security
-ChouXiangPai_RESOURCE_FILES = Info.plist
+ChouXiangPai_RESOURCE_FILES = Info.plist AppIcon60x60@2x.png AppIcon60x60@3x.png
 ChouXiangPai_INSTALL_PATH = /Applications
 ChouXiangPai_BUNDLE_IDENTIFIER = com.oliixwxiilo.chouxiangpai
 ChouXiangPai_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
