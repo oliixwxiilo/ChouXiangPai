@@ -140,8 +140,8 @@
     [[XPPRepoAPI shared] fetchTextFile:path completion:^(NSString *content,NSString *sha,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} self.selectedMetadataPath=path; self.selectedMetadataSHA=sha; NSData *d=[content dataUsingEncoding:NSUTF8StringEncoding]; NSDictionary *obj=[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]; if(![obj isKindOfClass:NSDictionary.class]){[self showMessage:@"JSON 格式错误" message:@"无法解析该资料文件。"];return;} [self editMetadataText:obj]; }];
 }
 - (void)editMetadataText:(NSDictionary *)metadata {
-    NSArray *keys=@[@"软件包标识",@"插件名称",@"当前版本",@"插件图标",@"插件介绍",@"支持的系统",@"上传日期"];
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"编辑 Metadata" message:@"填写常用字段；更新日志、旧版本等复杂内容可用高级 JSON 编辑器完整维护。" preferredStyle:UIAlertControllerStyleAlert];
+    NSArray *keys=@[@"软件包标识",@"插件名称",@"当前版本",@"插件介绍",@"支持的系统",@"插件图标"];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"编辑 Metadata" message:@"字段名称与软件源现有 JSON 一致。更新日志为版本数组，请使用高级 JSON 编辑器维护；未填写的字段会从资料中移除。" preferredStyle:UIAlertControllerStyleAlert];
     for(NSString *key in keys){ [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=key; id v=metadata[key]; if([v isKindOfClass:NSString.class])f.text=v; f.clearButtonMode=UITextFieldViewModeWhileEditing; }]; }
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"高级 JSON 编辑" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self advancedJSONEditor:metadata]; }]];
