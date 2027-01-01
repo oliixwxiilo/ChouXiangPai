@@ -351,7 +351,7 @@
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSInteger index=indexPath.section*3+indexPath.row;
+    NSInteger index=indexPath.section==0?indexPath.row:4+indexPath.row;
     switch(index) {
         case 0: [self configureRepository:nil]; break;
         case 1: [self chooseDeb:nil]; break;
