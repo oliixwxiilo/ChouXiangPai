@@ -9,7 +9,7 @@
 - (instancetype)initWithPath:(NSString *)path;
 @property(nonatomic,copy) NSString *directoryPath;
 @property(nonatomic,strong) NSArray<NSDictionary *> *entries;
-@property(nonatomic,copy) void (^fileHandler)(NSDictionary *item);
+@property(nonatomic,copy) void (^fileHandler)(NSDictionary *item, UIViewController *presenter);
 @end
 
 @implementation XPRepoBrowserController
@@ -88,18 +88,18 @@
         XPRepoBrowserController *next=[[XPRepoBrowserController alloc] initWithPath:item[@"path"]?:[self.directoryPath stringByAppendingPathComponent:item[@"name"]?:@""]];
         next.fileHandler=self.fileHandler;
         [self.navigationController pushViewController:next animated:YES];
-    } else if(self.fileHandler) self.fileHandler(item);
+    } else if(self.fileHandler) self.fileHandler(item,self);
 }
 - (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
     NSDictionary *item=self.entries[indexPath.row];
-    if(![item[@"type"] isEqual:@"dir"] && self.fileHandler)self.fileHandler(item);
+    if(![item[@"type"] isEqual:@"dir"] && self.fileHandler)self.fileHandler(item,self);
 }
 @end
 
 @interface XPMetadataListController : UITableViewController
 @property(nonatomic,strong) NSArray<NSDictionary *> *entries;
 @property(nonatomic,copy) void (^selectedHandler)(NSString *path);
-@property(nonatomic,copy) void (^createHandler)(void);
+@property(nonatomic,copy) void (^createHandler)(void);\n- (void)reloadMetadata;
 @end
 
 @implementation XPMetadataListController
@@ -171,14 +171,16 @@
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
-@property(nonatomic,strong) NSString *browsePath;
+@property(nonatomic,strong) NSString *browsePath;\n@property(nonatomic,weak) UIViewController *activePresenter;
 @end
 
 @implementation ChouXiangPaiPrefs
 - (NSArray *)specifiers { if (!_specifiers) _specifiers=[self loadSpecifiersFromPlistName:@"Root" target:self]; return _specifiers; }
 - (UIViewController *)visiblePresenter {
-    UIViewController *top=self.navigationController.topViewController;
-    return top?:self;
+    UIViewController *base=self.activePresenter;
+    if(!base || !base.viewIfLoaded.window) base=self;
+    UIViewController *top=base.navigationController.topViewController;
+    return top?:base;
 }
 - (void)viewDidLoad { [super viewDidLoad]; self.title=@"抽象派"; self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever; }
 - (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil]; }
@@ -242,7 +244,7 @@
 - (void)browseRepository:(PSSpecifier *)specifier {
     XPRepoBrowserController *browser=[[XPRepoBrowserController alloc] initWithPath:@""];
     __weak typeof(self) weakSelf=self;
-    browser.fileHandler=^(NSDictionary *item){[weakSelf manageRepositoryFile:item];};
+    browser.fileHandler=^(NSDictionary *item,UIViewController *presenter){weakSelf.activePresenter=presenter; [weakSelf manageRepositoryFile:item];};
     if(self.navigationController)[self.navigationController pushViewController:browser animated:YES];
     else {UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:browser]; [[self visiblePresenter] presentViewController:nav animated:YES completion:nil];}
 }
@@ -260,7 +262,7 @@
 - (void)previewImageAtPath:(NSString *)path sha:(NSString *)sha {
     [self showBusy:@"正在下载图片预览…"];
     [[XPPRepoAPI shared] fetchFileData:path completion:^(NSData *data,NSString *freshSHA,NSError *e){[self hideBusy]; if(e){[self showMessage:@"预览失败" message:e.localizedDescription];return;} UIImage *image=[UIImage imageWithData:data]; if(!image){[self showMessage:@"预览失败" message:@"文件不是可识别的图片。"];return;}
-        UIViewController *vc=[UIViewController new]; vc.title=path.lastPathComponent; vc.view.backgroundColor=UIColor.systemBackgroundColor; UIImageView *iv=[[UIImageView alloc] initWithImage:image]; iv.translatesAutoresizingMaskIntoConstraints=NO; iv.contentMode=UIViewContentModeScaleAspectFit; [vc.view addSubview:iv]; [NSLayoutConstraint activateConstraints:@[[iv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[iv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[iv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[iv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; [self.navigationController pushViewController:vc animated:YES];
+        UIViewController *vc=[UIViewController new]; vc.title=path.lastPathComponent; vc.view.backgroundColor=UIColor.systemBackgroundColor; UIImageView *iv=[[UIImageView alloc] initWithImage:image]; iv.translatesAutoresizingMaskIntoConstraints=NO; iv.contentMode=UIViewContentModeScaleAspectFit; [vc.view addSubview:iv]; [NSLayoutConstraint activateConstraints:@[[iv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[iv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[iv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[iv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; [[[self visiblePresenter] navigationController] pushViewController:vc animated:YES];
     }];
 }
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
@@ -280,8 +282,8 @@
 - (void)manageMetadata:(PSSpecifier *)specifier {
     XPMetadataListController *list=[XPMetadataListController new];
     __weak typeof(self) weakSelf=self;
-    list.selectedHandler=^(NSString *path){[weakSelf editMetadataAtPath:path];};
-    list.createHandler=^{[weakSelf createMetadata];};
+    list.selectedHandler=^(NSString *path){weakSelf.activePresenter=list; [weakSelf editMetadataAtPath:path];};
+    list.createHandler=^{weakSelf.activePresenter=list; [weakSelf createMetadata];};
     if(self.navigationController)[self.navigationController pushViewController:list animated:YES];
     else {
         UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:list];
@@ -308,7 +310,7 @@
 }
 - (void)advancedJSONEditor:(NSDictionary *)metadata {
     NSString *json=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:nil] encoding:NSUTF8StringEncoding];
-    UIViewController *vc=[UIViewController new]; vc.title=@"JSON 编辑器"; vc.view.backgroundColor=UIColor.systemBackgroundColor; UITextView *tv=[UITextView new]; tv.translatesAutoresizingMaskIntoConstraints=NO; tv.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular]; tv.text=json; tv.autocapitalizationType=UITextAutocapitalizationTypeNone; tv.autocorrectionType=UITextAutocorrectionTypeNo; tv.spellCheckingType=UITextSpellCheckingTypeNo; [vc.view addSubview:tv]; [NSLayoutConstraint activateConstraints:@[[tv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[tv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[tv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[tv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; vc.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveAdvancedJSON:)]; objc_setAssociatedObject(self,@selector(saveAdvancedJSON:),tv,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [self.navigationController pushViewController:vc animated:YES];
+    UIViewController *vc=[UIViewController new]; vc.title=@"JSON 编辑器"; vc.view.backgroundColor=UIColor.systemBackgroundColor; UITextView *tv=[UITextView new]; tv.translatesAutoresizingMaskIntoConstraints=NO; tv.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular]; tv.text=json; tv.autocapitalizationType=UITextAutocapitalizationTypeNone; tv.autocorrectionType=UITextAutocorrectionTypeNo; tv.spellCheckingType=UITextSpellCheckingTypeNo; [vc.view addSubview:tv]; [NSLayoutConstraint activateConstraints:@[[tv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[tv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[tv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[tv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; vc.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveAdvancedJSON:)]; objc_setAssociatedObject(self,@selector(saveAdvancedJSON:),tv,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [[[self visiblePresenter] navigationController] pushViewController:vc animated:YES];
 }
 - (void)saveAdvancedJSON:(id)sender {
     UITextView *tv=objc_getAssociatedObject(self,@selector(saveAdvancedJSON:)); NSData *d=[tv.text dataUsingEncoding:NSUTF8StringEncoding]; NSError *e=nil; id obj=[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:&e];
@@ -320,7 +322,7 @@
     if([pid containsString:@"/"]||[pid containsString:@".."]){[self showMessage:@"软件包标识无效" message:@"Package 不能包含路径分隔符。"];return;}
     NSError *e=nil; NSData *d=[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]; if(!d){[self showMessage:@"JSON 编码失败" message:e.localizedDescription];return;}
     NSString *text=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; NSString *path=self.selectedMetadataPath?:[NSString stringWithFormat:@"metadata/packages/%@.json",pid];
-    [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
+    [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; if(!err && [self.activePresenter isKindOfClass:XPMetadataListController.class]) [(XPMetadataListController *)self.activePresenter reloadMetadata]; [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
 }
 - (void)checkBuildStatus:(PSSpecifier *)specifier {
     [self showBusy:@"正在查询 GitHub Actions…"];
