@@ -1,6 +1,6 @@
 Package: com.oliixwxiilo.chouxiangpai
 Name: 丑象派
-Version: 0.7.1
+Version: 0.7.2
 Architecture: iphoneos-arm64
 Description: GitHub Sileo 软件源桌面管理应用，支持 DEB、图标及 Metadata 管理。
 Maintainer: oliixwxiilo
