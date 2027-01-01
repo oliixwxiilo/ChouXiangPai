@@ -26,7 +26,7 @@ for size in [120, 180] {
     let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
     cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size), end: CGPoint(x: size, y: 0), options: [])
     let font = NSFont.systemFont(ofSize: CGFloat(size) * 0.52, weight: .heavy)
-    let text = NSAttributedString(string: "抽", attributes: [.font: font, .foregroundColor: NSColor.white])
+    let text = NSAttributedString(string: "丑", attributes: [.font: font, .foregroundColor: NSColor.white])
     let textSize = text.size()
     text.draw(at: CGPoint(x: (CGFloat(size) - textSize.width) / 2, y: (CGFloat(size) - textSize.height) / 2 - CGFloat(size) * 0.015))
     context.flushGraphics()
