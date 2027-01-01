@@ -224,15 +224,15 @@ static NSString * const XPBranch = @"main";
                         return;
                     }
                     NSArray *entries=@[
-                        @{@ "path":path,@ "sha":NSNull.null},
-                        @{@ "path":destinationPath,@ "mode":@"100644",@ "type":@"blob",@ "sha":currentSHA}
+                        @{@"path":path,@"sha":NSNull.null},
+                        @{@"path":destinationPath,@"mode":@"100644",@"type":@"blob",@"sha":currentSHA}
                     ];
-                    [self requestPath:@"/git/trees" method:@"POST" body:@{@ "base_tree":baseTree,@ "tree":entries} completion:^(id tree,NSError *treeError) {
+                    [self requestPath:@"/git/trees" method:@"POST" body:@{@"base_tree":baseTree,@"tree":entries} completion:^(id tree,NSError *treeError) {
                         if(treeError) { completion(treeError); return; }
                         NSString *treeSHA=tree[@"sha"];
-                        [self requestPath:@"/git/commits" method:@"POST" body:@{@ "message":message,@ "tree":treeSHA,@ "parents":@[head]} completion:^(id newCommit,NSError *newCommitError) {
+                        [self requestPath:@"/git/commits" method:@"POST" body:@{@"message":message,@"tree":treeSHA,@"parents":@[head]} completion:^(id newCommit,NSError *newCommitError) {
                             if(newCommitError) { completion(newCommitError); return; }
-                            [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@ "sha":newCommit[@"sha"],@ "force":@NO} completion:^(id updated,NSError *updateError) {
+                            [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@"sha":newCommit[@"sha"],@"force":@NO} completion:^(id updated,NSError *updateError) {
                                 completion(updateError);
                             }];
                         }];
