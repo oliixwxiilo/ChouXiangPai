@@ -5,6 +5,96 @@
 #import "RepoAPI.h"
 #import <objc/runtime.h>
 
+@interface XPRepoBrowserController : UITableViewController
+@property(nonatomic,copy) NSString *directoryPath;
+@property(nonatomic,strong) NSArray<NSDictionary *> *entries;
+@property(nonatomic,copy) void (^fileHandler)(NSDictionary *item);
+@end
+
+@implementation XPRepoBrowserController
+- (instancetype)initWithPath:(NSString *)path {
+    if ((self=[super initWithStyle:UITableViewStyleInsetGrouped])) {
+        _directoryPath=[path copy]?:@"";
+        self.title=_directoryPath.length?_directoryPath.lastPathComponent:@"软件源文件";
+        self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.rowHeight=64;
+    self.refreshControl=[UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(reloadDirectory) forControlEvents:UIControlEventValueChanged];
+    self.navigationItem.prompt=self.directoryPath.length?self.directoryPath:@"oliixwxiilo/oliixwxiilo.github.io";
+    [self reloadDirectory];
+}
+- (NSString *)formattedSize:(id)value {
+    if (![value respondsToSelector:@selector(unsignedLongLongValue)]) return @"";
+    unsigned long long bytes=[value unsignedLongLongValue];
+    if(bytes<1024)return [NSString stringWithFormat:@"%llu B",bytes];
+    if(bytes<1024*1024)return [NSString stringWithFormat:@"%.1f KB",(double)bytes/1024.0];
+    if(bytes<1024ULL*1024ULL*1024ULL)return [NSString stringWithFormat:@"%.2f MB",(double)bytes/(1024.0*1024.0)];
+    return [NSString stringWithFormat:@"%.2f GB",(double)bytes/(1024.0*1024.0*1024.0)];
+}
+- (void)reloadDirectory {
+    if(!self.refreshControl.isRefreshing)[self.refreshControl beginRefreshing];
+    [[XPPRepoAPI shared] listDirectory:self.directoryPath completion:^(NSArray *items,NSError *error) {
+        [self.refreshControl endRefreshing];
+        if(error) {
+            UIAlertController *a=[UIAlertController alertControllerWithTitle:@"读取目录失败" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[self reloadDirectory];}]];
+            [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:a animated:YES completion:nil];
+            return;
+        }
+        NSMutableArray *sorted=[items mutableCopy]?:[NSMutableArray array];
+        [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
+            BOOL ad=[a[@"type"] isEqual:@"dir"],bd=[b[@"type"] isEqual:@"dir"];
+            if(ad!=bd)return ad?NSOrderedAscending:NSOrderedDescending;
+            return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+        }];
+        self.entries=sorted;
+        self.tableView.backgroundView=nil;
+        if(!sorted.count) {
+            UILabel *empty=[UILabel new]; empty.text=@"此目录暂无文件"; empty.textColor=UIColor.secondaryLabelColor; empty.textAlignment=NSTextAlignmentCenter; self.tableView.backgroundView=empty;
+        }
+        [self.tableView reloadData];
+    }];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.entries.count; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier=@"XPRepoEntry";
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
+    if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    NSDictionary *item=self.entries[indexPath.row];
+    NSString *name=item[@"name"]?:@"未知文件";
+    BOOL directory=[item[@"type"] isEqual:@"dir"];
+    NSString *ext=name.pathExtension.lowercaseString;
+    NSString *symbol=directory?@"folder.fill":([ext isEqual:@"deb"]?@"shippingbox":([@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]?@"photo":@"doc.text"));
+    cell.imageView.image=[UIImage systemImageNamed:symbol];
+    cell.textLabel.text=name;
+    NSString *size=directory?@"文件夹":[self formattedSize:item[@"size"]];
+    cell.detailTextLabel.text=size.length?size:(directory?@"打开目录":@"文件");
+    cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    cell.accessoryType=directory?UITableViewCellAccessoryDisclosureIndicator:UITableViewCellAccessoryDetailButton;
+    cell.selectionStyle=UITableViewCellSelectionStyleDefault;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *item=self.entries[indexPath.row];
+    if([item[@"type"] isEqual:@"dir"]) {
+        XPRepoBrowserController *next=[[XPRepoBrowserController alloc] initWithPath:item[@"path"]?:[self.directoryPath stringByAppendingPathComponent:item[@"name"]?:@""]];
+        next.fileHandler=self.fileHandler;
+        [self.navigationController pushViewController:next animated:YES];
+    } else if(self.fileHandler) self.fileHandler(item);
+}
+- (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *item=self.entries[indexPath.row];
+    if(![item[@"type"] isEqual:@"dir"] && self.fileHandler)self.fileHandler(item);
+}
+@end
+
 @interface ChouXiangPaiPrefs : PSListController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
@@ -73,24 +163,12 @@
     [[XPPRepoAPI shared] uploadData:data toPath:path message:message completion:^(NSError *e){ [self hideBusy]; if(e){[self showMessage:@"上传失败" message:e.localizedDescription];return;} [self showMessage:@"提交成功" message:[NSString stringWithFormat:@"已提交：%@\nGitHub Actions 将自动生成 Sileo 索引并部署。可稍后查看构建状态。",path]]; }];
 }
 
-- (void)browseRepository:(PSSpecifier *)specifier { [self browseDirectory:@""]; }
-- (void)browseDirectory:(NSString *)path {
-    self.browsePath=path;
-    [self showBusy:path.length?[NSString stringWithFormat:@"正在读取 %@…",path]:@"正在读取软件源根目录…"];
-    [[XPPRepoAPI shared] listDirectory:path completion:^(NSArray *items,NSError *e){
-        [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;}
-        NSMutableArray *sorted=[items mutableCopy];
-        [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){ BOOL ad=[a[@"type"] isEqual:@"dir"],bd=[b[@"type"] isEqual:@"dir"]; if(ad!=bd)return ad?NSOrderedAscending:NSOrderedDescending; return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
-        UIAlertController *sheet=[UIAlertController alertControllerWithTitle:path.length?path:@"软件源文件":@"软件源根目录" message:@"选择目录进入，选择文件查看或管理。删除操作需要二次确认。" preferredStyle:UIAlertControllerStyleActionSheet];
-        if(path.length){[sheet addAction:[UIAlertAction actionWithTitle:@"返回上一级" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){NSString *parent=[path stringByDeletingLastPathComponent]; [self browseDirectory:[parent isEqual:@"."]?@"":parent];}]];}
-        for(NSDictionary *item in sorted){
-            NSString *name=item[@"name"]?:@"未知文件"; NSString *full=item[@"path"]?:[path stringByAppendingPathComponent:name]; BOOL dir=[item[@"type"] isEqual:@"dir"];
-            NSString *label=dir?[NSString stringWithFormat:@"📁 %@",name]:[NSString stringWithFormat:@"%@ %@",[name.pathExtension.lowercaseString isEqual:@"deb"]?@"📦":([@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:name.pathExtension.lowercaseString]?@"🖼️":@"📄"),name];
-            [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ if(dir)[self browseDirectory:full]; else [self manageRepositoryFile:item]; }]];
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-        UIPopoverPresentationController *pop=sheet.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:sheet animated:YES completion:nil];
-    }];
+- (void)browseRepository:(PSSpecifier *)specifier {
+    XPRepoBrowserController *browser=[[XPRepoBrowserController alloc] initWithPath:@""];
+    __weak typeof(self) weakSelf=self;
+    browser.fileHandler=^(NSDictionary *item){[weakSelf manageRepositoryFile:item];};
+    if(self.navigationController)[self.navigationController pushViewController:browser animated:YES];
+    else {UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:browser]; [self presentViewController:nav animated:YES completion:nil];}
 }
 - (void)manageRepositoryFile:(NSDictionary *)item {
     NSString *path=item[@"path"]?:@""; NSString *name=item[@"name"]?:path.lastPathComponent; NSString *sha=item[@"sha"];
