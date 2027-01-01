@@ -200,7 +200,8 @@
     [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在删除文件…"]; [[XPPRepoAPI shared] deleteFile:path sha:sha message:[NSString stringWithFormat:@"删除文件：%@",path] completion:^(NSError *e){[self hideBusy]; [self showMessage:e?@"删除失败":@"删除成功" message:e.localizedDescription?:path];}];}]];
     [self presentViewController:a animated:YES completion:nil];
 }
-\n- (void)manageMetadata:(PSSpecifier *)specifier {
+
+- (void)manageMetadata:(PSSpecifier *)specifier {
     [self showBusy:@"正在读取 metadata/packages…"];
     [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} NSMutableArray *json=[NSMutableArray array]; for(NSDictionary *item in items) if([item[@"type"] isEqual:@"file"] && [item[@"name"] hasSuffix:@".json"]) [json addObject:item];
         UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Metadata 信息维护" message:@"选择 JSON 文件编辑，或新建资料。" preferredStyle:UIAlertControllerStyleActionSheet];
