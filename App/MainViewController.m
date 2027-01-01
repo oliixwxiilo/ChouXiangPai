@@ -311,10 +311,13 @@
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    NSLog(@"[ChouXiangPai] Document picker selected URL: %@ (name=%@)",url.absoluteString,url.lastPathComponent);
+    // Acquire the security-scoped access while still inside the document-picker callback.
+    // Waiting until the user taps "Continue" can be too late for iCloud/File Provider URLs.
+    BOOL securityScopeStarted=[url startAccessingSecurityScopedResource];
+    NSLog(@"[ChouXiangPai] Document picker selected URL: %@ (name=%@), securityScope=%d",url.absoluteString,url.lastPathComponent,securityScopeStarted);
     UIAlertController *picked=[UIAlertController alertControllerWithTitle:@"已选中文件" message:[NSString stringWithFormat:@"%@\n\n文件选择器已成功返回该文件。点击继续后，丑象派将通过 iCloud / 文件提供者读取文件。",url.lastPathComponent] preferredStyle:UIAlertControllerStyleAlert];
-    [picked addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [picked addAction:[UIAlertAction actionWithTitle:@"继续读取" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ [self handlePickedDocumentURL:url]; }]];
+    [picked addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){ if(securityScopeStarted)[url stopAccessingSecurityScopedResource]; }]];
+    [picked addAction:[UIAlertAction actionWithTitle:@"继续读取" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ [self handlePickedDocumentURL:url securityScopeStarted:securityScopeStarted]; }]];
     // Allow the document picker dismissal animation to finish before presenting our alert.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         UIViewController *presenter=[self visiblePresenter];
@@ -332,10 +335,9 @@
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     // Cancellation is expected; no upload or error alert is needed.
 }
-- (void)readPickedFileAtURL:(NSURL *)url completion:(void (^)(NSData *data, NSError *error))completion {
-    // iCloud Drive / File Provider URLs are security-scoped and may need to download
-    // their contents before they can be read. Coordinate access off the main thread.
-    BOOL access=[url startAccessingSecurityScopedResource];
+- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
+    // The security scope was acquired in the document-picker callback and remains
+    // active while the user confirms the selected file. Keep it through coordinated reading.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
         NSError *coordinationError=nil;
@@ -351,16 +353,17 @@
         });
     });
 }
-- (void)handlePickedDocumentURL:(NSURL *)url {
+- (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
     NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
     BOOL isReplacement=[replace isKindOfClass:NSDictionary.class] && replace[@"replacePath"];
     NSString *ext=url.pathExtension.lowercaseString;
     if(!isReplacement && [self.uploadDirectory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
+        if(securityScopeStarted)[url stopAccessingSecurityScopedResource];
         [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"];
         return;
     }
     [self showBusy:@"正在从文件提供者读取文件（iCloud 文件可能需要先下载）…"];
-    [self readPickedFileAtURL:url completion:^(NSData *data,NSError *readError) {
+    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError) {
         [self hideBusy];
         if(!data) {
             [self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取文件。请确认 iCloud 文件已下载完成后重试。"];
