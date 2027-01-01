@@ -2,21 +2,23 @@
 
 **抽象派** 是面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前为 0.1.0 早期开发源码。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
+> 当前源码版本为 0.2.0 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
 
-## 当前源码包含
+## 当前源码功能
 
-- GitHub Fine-grained PAT 的 Keychain 保存与读取。
-- 向默认软件源仓库上传单个文件：DEB 默认目录 pool/main/，图标默认目录 assets/icons/。
-- 浏览 metadata/packages/ 下的 JSON 文件列表。
-- 查询最近一次 GitHub Actions 运行摘要。
-- 使用 Git Database API 创建二进制 Blob、Tree、Commit 并更新 main 分支。
+- GitHub Fine-grained PAT 保存于设备 Keychain，并可测试仓库连接。
+- 上传单个 DEB，可选择当前版本目录 `pool/main/` 或历史版本目录 `pool/old/插件名称/`。
+- 上传 PNG、JPG、JPEG、WEBP 图标到 `assets/icons/`。
+- 上传前检查目标路径；若文件已存在则拒绝，避免误覆盖现有 DEB 或图标。
+- 浏览 `metadata/packages/`，创建 Metadata JSON、编辑常用字段，或使用完整 JSON 编辑器。
+- 编辑已有 Metadata 时携带读取到的 Git Blob SHA，通过 GitHub Contents API 更新；并发修改会由 GitHub API 冲突机制拒绝。
+- 查询最近一次 GitHub Actions 运行状态。
 
 ## 默认关联软件源
 
-oliixwxiilo/oliixwxiilo.github.io，分支 main。
+`oliixwxiilo/oliixwxiilo.github.io`，分支 `main`。
 
-本插件只提交源文件，不生成或覆盖 Packages 索引、Release 或详情页；这些工作继续由软件源仓库已有的 Actions 负责。
+本插件只提交源文件，不生成或覆盖 Packages 索引、Packages.gz、Packages.xz、Release 或详情页生成物；这些工作继续由软件源仓库已有的 Actions 负责。
 
 ## 构建
 
@@ -24,7 +26,7 @@ oliixwxiilo/oliixwxiilo.github.io，分支 main。
 
     make package FINALPACKAGE=1
 
-产物位于 .theos/packages/。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e。
+产物位于 `.theos/packages/`。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e。
 
 ## Token 权限
 
@@ -37,14 +39,13 @@ Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给�
 
 ## 尚待实现 / 验证
 
-- Metadata JSON 的创建、字段编辑和高级 JSON 编辑器。
-- 旧版本移动、文件删除、覆盖前冲突检查及批量上传。
-- 图片预览、替换和删除。
+- Metadata 字段名称与软件源现有 Actions 所要求的 JSON Schema 尚需用真实 Metadata 样本核对；目前表单采用通用字段名，复杂结构可用高级 JSON 编辑器。
+- 文件删除、图片预览 / 替换 / 删除、批量上传。
 - Actions 详细日志与部署结果检查。
-- 对超大 DEB 增加 Git LFS 或 Release 资产方案。
-- 在实际越狱设备上验证 rootless / RootHide 兼容性、文件访问权限和 GitHub API 上传流程。
-- Theos 编译、安装与实机回归测试。
+- 超大 DEB 的 Git LFS 或 Release 资产方案。
+- RootHide 兼容性、rootless 文件访问权限与目标设备回归测试。
+- Theos 编译、安装和实机测试。
 
 ## 许可证
 
-MIT License，见 LICENSE。
+MIT License，见 `LICENSE`。
