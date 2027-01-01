@@ -10,7 +10,7 @@
 - 上传单个 DEB，可选择当前版本目录 `pool/main/` 或历史版本目录 `pool/old/插件名称/`。
 - 上传 PNG、JPG、JPEG、WEBP 图标到 `assets/icons/`。
 - 上传前检查目标路径；若文件已存在则拒绝，避免误覆盖现有 DEB 或图标。
-- 浏览 `metadata/packages/`，创建 Metadata JSON、编辑常用字段，或使用完整 JSON 编辑器。
+- 浏览 `metadata/packages/`，创建 Metadata JSON、编辑常用字段，或使用完整 JSON 编辑器；常用字段沿用软件源现有键名：`软件包标识`、`插件名称`、`当前版本`、`插件介绍`、`支持的系统`、`插件图标`。
 - 编辑已有 Metadata 时携带读取到的 Git Blob SHA，通过 GitHub Contents API 更新；并发修改会由 GitHub API 冲突机制拒绝。
 - 查询最近一次 GitHub Actions 运行状态。
 - 浏览软件源仓库目录与文件。
@@ -42,7 +42,7 @@ Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给�
 
 ## 尚待实现 / 验证
 
-- Metadata 字段名称与软件源现有 Actions 所要求的 JSON Schema 尚需用真实 Metadata 样本核对；目前表单采用通用字段名，复杂结构可用高级 JSON 编辑器。
+- `更新日志` 等嵌套数组结构保留在高级 JSON 编辑器中维护；保存时会保留未在常用表单中编辑的其他字段。
 - 文件删除、图片预览 / 替换 / 删除、批量上传。
 - Actions 详细日志与部署结果检查。
 - 图片预览依赖 GitHub Contents API 返回内联内容；大于 API 内联限制的文件无法直接预览。
