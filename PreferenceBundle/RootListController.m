@@ -1,5 +1,3 @@
-#import <Preferences/PSListController.h>
-#import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "RepoAPI.h"
@@ -217,7 +215,7 @@
 - (void)openAdvanced { if(self.advancedHandler)self.advancedHandler([self updatedMetadata]); }
 @end
 
-@interface ChouXiangPaiPrefs : PSListController <UIDocumentPickerDelegate>
+@interface ChouXiangPaiPrefs : UITableViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
@@ -226,16 +224,51 @@
 @end
 
 @implementation ChouXiangPaiPrefs
-- (NSArray *)specifiers { if (!_specifiers) _specifiers=[self loadSpecifiersFromPlistName:@"Root" target:self]; return _specifiers; }
 - (UIViewController *)visiblePresenter {
     UIViewController *base=self.activePresenter;
     if(!base || !base.viewIfLoaded.window) base=self;
     UIViewController *top=base.navigationController.topViewController;
     return top?:base;
 }
-- (void)viewDidLoad { [super viewDidLoad]; self.title=@"抽象派"; self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title=@"抽象派";
+    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    self.tableView.rowHeight=72;
+    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0?3:3; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section==0?@"GitHub 软件源":@"仓库内容与状态";
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier=@"XPHomeAction";
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
+    if(!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    NSArray *titles=@[@"连接设置 / Token",@"上传 DEB",@"上传图片到 assets/icons",@"文件浏览 / 图片预览 / 替换 / 删除",@"Metadata 管理 / 新建 / 编辑",@"查看最近构建状态"];
+    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持发布当前版本或归档历史版本",@"支持 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
+    NSArray *symbols=@[@"key.horizontal",@"shippingbox",@"photo",@"folder",@"doc.text.magnifyingglass",@"hammer"];
+    NSInteger index=indexPath.section*3+indexPath.row;
+    cell.textLabel.text=titles[index];
+    cell.textLabel.numberOfLines=2;
+    cell.detailTextLabel.text=details[index];
+    cell.detailTextLabel.numberOfLines=2;
+    cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    cell.imageView.image=[UIImage systemImageNamed:symbols[index]];
+    cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    SEL actions[]={@selector(configureRepository:),@selector(chooseDeb:),@selector(chooseIcon:),@selector(browseRepository:),@selector(manageMetadata:),@selector(checkBuildStatus:)};
+    NSInteger index=indexPath.section*3+indexPath.row;
+    IMP implementation=[self methodForSelector:actions[index]];
+    void (*invoke)(id,SEL,id)=(void *)implementation;
+    invoke(self,actions[index],nil);
+}
 - (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil]; }
-- (void)configureRepository:(PSSpecifier *)specifier {
+- (void)configureRepository:(id)specifier {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub 连接设置" message:@"仓库已预设为 oliixwxiilo/oliixwxiilo.github.io，分支 main。请输入具有 Contents 读写权限的 Fine-grained PAT。建议同时授予 Actions 只读权限。留空不会覆盖现有 Token；如需清除，请使用单独的清除操作。" preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"github_pat_…"; f.secureTextEntry=YES; f.text=[[XPPRepoAPI shared] token]; }];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -253,8 +286,8 @@
     }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
-- (void)chooseDeb:(PSSpecifier *)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[[UTType typeWithFilenameExtension:@"deb"]] ]; }
-- (void)chooseIcon:(PSSpecifier *)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypePNG,UTTypeJPEG,UTTypeWebP] ]; }
+- (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[[UTType typeWithFilenameExtension:@"deb"]] ]; }
+- (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypePNG,UTTypeJPEG,UTTypeWebP] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO; [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
@@ -303,7 +336,7 @@
     [[XPPRepoAPI shared] uploadData:data toPath:path message:message completion:^(NSError *e){ [self hideBusy]; if(e){[self showMessage:@"上传失败" message:e.localizedDescription];return;} [self showMessage:@"提交成功" message:[NSString stringWithFormat:@"已提交：%@\nGitHub Actions 将自动生成 Sileo 索引并部署。可稍后查看构建状态。",path]]; }];
 }
 
-- (void)browseRepository:(PSSpecifier *)specifier {
+- (void)browseRepository:(id)specifier {
     XPRepoBrowserController *browser=[[XPRepoBrowserController alloc] initWithPath:@""];
     __weak typeof(self) weakSelf=self;
     browser.fileHandler=^(NSDictionary *item,UIViewController *presenter){weakSelf.activePresenter=presenter; [weakSelf manageRepositoryFile:item];};
@@ -341,7 +374,7 @@
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 
-- (void)manageMetadata:(PSSpecifier *)specifier {
+- (void)manageMetadata:(id)specifier {
     XPMetadataListController *list=[XPMetadataListController new];
     __weak typeof(self) weakSelf=self;
     __weak XPMetadataListController *weakList=list;
@@ -393,7 +426,7 @@
     NSString *text=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; NSString *path=self.selectedMetadataPath?:[NSString stringWithFormat:@"metadata/packages/%@.json",pid];
     [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; if(!err && [self.activePresenter isKindOfClass:XPMetadataListController.class]) [(XPMetadataListController *)self.activePresenter reloadMetadata]; if(!err){UINavigationController *nav=[[self visiblePresenter] navigationController]; if([nav.topViewController.title isEqual:@"JSON 编辑器"] || [nav.topViewController.title isEqual:@"Metadata 编辑"]) [nav popViewControllerAnimated:YES];} [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
 }
-- (void)checkBuildStatus:(PSSpecifier *)specifier {
+- (void)checkBuildStatus:(id)specifier {
     [self showBusy:@"正在查询 GitHub Actions…"];
     [[XPPRepoAPI shared] latestWorkflowStatus:^(NSDictionary *run,NSError *e){[self hideBusy]; if(e){[self showMessage:@"查询失败" message:e.localizedDescription];return;} if(!run){[self showMessage:@"暂无构建记录" message:@"仓库尚未返回 Actions 运行记录。"] ;return;} NSString *message=[NSString stringWithFormat:@"工作流：%@\n状态：%@\n结果：%@\n分支：%@\n提交：%@",run[@"name"]?:@"—",run[@"status"]?:@"—",run[@"conclusion"]?:@"运行中",run[@"head_branch"]?:@"—",[run[@"head_sha"] description]?:@"—"]; UIAlertController *a=[UIAlertController alertControllerWithTitle:@"最近构建" message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]]; [a addAction:[UIAlertAction actionWithTitle:@"打开 GitHub Actions" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/oliixwxiilo/oliixwxiilo.github.io/actions"] options:@{} completionHandler:nil];}]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil];}];
 }
