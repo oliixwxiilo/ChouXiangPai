@@ -236,10 +236,21 @@
 - (void)viewDidLoad { [super viewDidLoad]; self.title=@"抽象派"; self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever; }
 - (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil]; }
 - (void)configureRepository:(PSSpecifier *)specifier {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub 连接设置" message:@"仓库已预设为 oliixwxiilo/oliixwxiilo.github.io，分支 main。请输入具有 Contents 读写权限的 Fine-grained PAT。建议同时授予 Actions 只读权限。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub 连接设置" message:@"仓库已预设为 oliixwxiilo/oliixwxiilo.github.io，分支 main。请输入具有 Contents 读写权限的 Fine-grained PAT。建议同时授予 Actions 只读权限。留空不会覆盖现有 Token；如需清除，请使用单独的清除操作。" preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"github_pat_…"; f.secureTextEntry=YES; f.text=[[XPPRepoAPI shared] token]; }];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"保存并测试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSString *t=a.textFields.firstObject.text?:@""; [[XPPRepoAPI shared] saveToken:t]; [[XPPRepoAPI shared] requestPath:@"/contents/README.md?ref=main" method:@"GET" body:nil completion:^(id r,NSError *e){ [self showMessage:e?@"连接失败":@"连接成功" message:e.localizedDescription?:@"已成功读取软件源 README.md。"]; }]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"保存并测试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSString *t=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+        if(!t.length){[self showMessage:@"Token 未填写" message:@"为避免误删已保存的 Token，本次没有修改连接设置。"];return;}
+        [[XPPRepoAPI shared] saveToken:t];
+        [[XPPRepoAPI shared] requestPath:@"/contents/README.md?ref=main" method:@"GET" body:nil completion:^(id result,NSError *e){ [self showMessage:e?@"连接失败":@"连接成功" message:e.localizedDescription?:@"已成功读取软件源 README.md。Token 已保存；请按提示检查权限。"]; }];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"清除已保存 Token" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
+        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认清除 Token？" message:@"清除后，上传、文件管理和 Actions 查询都需要重新配置 Token。" preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){[[XPPRepoAPI shared] saveToken:@""];[self showMessage:@"已清除 Token" message:@"GitHub 连接凭据已从设备 Keychain 清除。"]; }]];
+        [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
+    }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)chooseDeb:(PSSpecifier *)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTType(filenameExtension:@"deb")] ]; }
