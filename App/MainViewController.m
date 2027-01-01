@@ -283,7 +283,7 @@
     UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
     if(!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
     NSArray *titles=@[@"连接设置 / Token",@"上传 DEB",@"上传图片到 assets/icons",@"文件浏览 / 图片预览 / 替换 / 删除",@"Metadata 管理 / 新建 / 编辑",@"查看最近构建状态"];
-    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持发布当前版本或归档历史版本",@"支持 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
+    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持单选或多选，发布当前版本或归档历史版本",@"支持单选或多选 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
     NSArray *symbols=@[@"key.horizontal",@"shippingbox",@"photo",@"folder",@"doc.text.magnifyingglass",@"hammer"];
     NSInteger index=indexPath.section*3+indexPath.row;
     cell.textLabel.text=titles[index];
@@ -335,7 +335,7 @@
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
-    picker.allowsMultipleSelection=NO;
+    picker.allowsMultipleSelection=YES;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
     [self presentDocumentPicker:picker];
 }
@@ -350,10 +350,98 @@
     [self handlePickedDocumentURL:url securityScopeStarted:NO];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if(urls.count>1) {
+        [self handlePickedDocumentURLs:urls];
+        return;
+    }
     [self continueWithPickedDocumentURL:urls.firstObject];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
     [self continueWithPickedDocumentURL:url];
+}
+- (void)handlePickedDocumentURLs:(NSArray<NSURL *> *)urls {
+    if(!urls.count) return;
+    if([self.uploadDirectory isEqual:@"pool/main"]) {
+        UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"批量上传 DEB" message:[NSString stringWithFormat:@"已选择 %lu 个文件。请选择上传目录。",(unsigned long)urls.count] preferredStyle:UIAlertControllerStyleActionSheet];
+        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [self confirmBatchUploadURLs:urls destinationDirectory:@"pool/main" message:@"批量发布软件包"];
+        }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [self promptBatchOldDirectoryForURLs:urls];
+        }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        UIPopoverPresentationController *pop=choice.popoverPresentationController;
+        pop.sourceView=self.view;
+        pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
+        [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
+    } else {
+        [self confirmBatchUploadURLs:urls destinationDirectory:self.uploadDirectory?:@"assets/icons" message:@"批量更新软件源图标"];
+    }
+}
+- (void)promptBatchOldDirectoryForURLs:(NSArray<NSURL *> *)urls {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称目录，所选文件会依次上传到 pool/old/插件名称/。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"插件名称"; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqualToString:@"."]) {
+            [self showMessage:@"目录名称无效" message:@"请输入不含斜杠或路径符号的插件目录名称。"];
+            return;
+        }
+        NSString *directory=[NSString stringWithFormat:@"pool/old/%@",folder];
+        [self confirmBatchUploadURLs:urls destinationDirectory:directory message:@"批量归档历史版本 DEB"];
+    }]];
+    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
+}
+- (void)confirmBatchUploadURLs:(NSArray<NSURL *> *)urls destinationDirectory:(NSString *)directory message:(NSString *)message {
+    NSMutableArray *names=[NSMutableArray array];
+    NSUInteger shown=MIN(urls.count,8);
+    for(NSUInteger i=0;i<shown;i++) [names addObject:urls[i].lastPathComponent?:@"未命名文件"];
+    NSString *list=[names componentsJoinedByString:@"\n"];
+    if(urls.count>shown) list=[list stringByAppendingFormat:@"\n另有 %lu 个文件",(unsigned long)(urls.count-shown)];
+    NSString *detail=[NSString stringWithFormat:@"共 %lu 个文件\n目标目录：%@\n\n%@\n\n将按顺序逐个上传。某个文件失败不会中断后续文件；已存在的同名文件会跳过，不会覆盖。",(unsigned long)urls.count,directory,list];
+    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认批量上传" message:detail preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"开始上传" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSMutableArray *results=[NSMutableArray array];
+        [self uploadBatchURLs:urls index:0 destinationDirectory:directory message:message results:results];
+    }]];
+    [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
+}
+- (void)uploadBatchURLs:(NSArray<NSURL *> *)urls index:(NSUInteger)index destinationDirectory:(NSString *)directory message:(NSString *)message results:(NSMutableArray<NSString *> *)results {
+    if(index>=urls.count) {
+        NSUInteger succeeded=0;
+        for(NSString *line in results) if([line hasPrefix:@"成功："]) succeeded++;
+        NSString *details=[results componentsJoinedByString:@"\n"];
+        NSString *title=succeeded==urls.count?@"批量上传完成":(succeeded?@"批量上传已结束（部分失败）":@"批量上传失败");
+        NSString *summary=[NSString stringWithFormat:@"共 %lu 个，成功 %lu 个，失败 %lu 个。\n\n%@",(unsigned long)urls.count,(unsigned long)succeeded,(unsigned long)(urls.count-succeeded),details];
+        [self showMessage:title message:summary];
+        return;
+    }
+    NSURL *url=urls[index];
+    NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"未命名文件";
+    NSString *ext=url.pathExtension.lowercaseString;
+    if([directory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
+        [results addObject:[NSString stringWithFormat:@"失败：%@（图片格式不支持）",name]];
+        [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
+        return;
+    }
+    [self showBusy:[NSString stringWithFormat:@"正在处理第 %lu/%lu 个文件：%@",(unsigned long)(index+1),(unsigned long)urls.count,name]];
+    [self readPickedFileAtURL:url securityScopeStarted:NO completion:^(NSData *data,NSError *readError) {
+        if(!data) {
+            [self hideBusy];
+            [results addObject:[NSString stringWithFormat:@"失败：%@（读取失败：%@）",name,readError.localizedDescription?:@"无法读取文件"]];
+            [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
+            return;
+        }
+        NSString *target=[directory stringByAppendingPathComponent:name];
+        [[XPPRepoAPI shared] uploadData:data toPath:target message:message completion:^(NSError *uploadError) {
+            [self hideBusy];
+            if(uploadError) [results addObject:[NSString stringWithFormat:@"失败：%@（%@）",name,uploadError.localizedDescription?:@"上传失败"]];
+            else [results addObject:[NSString stringWithFormat:@"成功：%@",target]];
+            [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
+        }];
+    }];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -480,19 +568,8 @@
     [self presentDocumentPicker:picker];
 }
 - (void)promptMoveDebAtPath:(NSString *)path sha:(NSString *)sha {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"移动到历史版本" message:@"请输入插件名称作为历史版本目录，例如 PanoramicView。原文件会从 pool/main 移除，并保留在 pool/old 对应目录。" preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@"插件名称";field.autocapitalizationType=UITextAutocapitalizationTypeWords;}];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"下一步" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-        NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqualToString:@"."]) {
-            [self showMessage:@"目录名称无效" message:@"请输入有效的插件名称，不要包含斜杠或路径符号。"];
-            return;
-        }
-        NSString *destination=[NSString stringWithFormat:@"pool/old/%@/%@",folder,path.lastPathComponent];
-        [self confirmMoveRepositoryFileAtPath:path toPath:destination sha:sha];
-    }]];
-    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
+    NSString *destination=[@"pool/old" stringByAppendingPathComponent:path.lastPathComponent];
+    [self confirmMoveRepositoryFileAtPath:path toPath:destination sha:sha];
 }
 - (void)confirmMoveRepositoryFileAtPath:(NSString *)path toPath:(NSString *)destination sha:(NSString *)sha {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认移动旧版本？" message:[NSString stringWithFormat:@"原位置：%@\n\n新位置：%@\n\n文件内容不会重新上传；移动成功后会从原目录移除，并在 GitHub 生成一次提交。",path,destination] preferredStyle:UIAlertControllerStyleAlert];
