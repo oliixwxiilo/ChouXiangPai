@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <WebKit/WebKit.h>
 #import "RepoAPI.h"
 #import <objc/runtime.h>
 
@@ -243,6 +244,59 @@
 - (void)openAdvanced { if(self.advancedHandler)self.advancedHandler([self updatedMetadata]); }
 @end
 
+@interface XPGitHubWebUploadController : UIViewController <WKNavigationDelegate>
+@property(nonatomic,strong) WKWebView *webView;
+@property(nonatomic,strong) UIProgressView *progressView;
+- (instancetype)initWithDirectory:(NSString *)directory;
+@end
+
+@implementation XPGitHubWebUploadController
+- (instancetype)initWithDirectory:(NSString *)directory {
+    if ((self=[super init])) {
+        self.title=@"GitHub 网页上传";
+        NSString *encoded=[directory stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]];
+        NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"https://github.com/oliixwxiilo/oliixwxiilo.github.io/upload/main/%@",encoded?:@""]];
+        self.webView=[[WKWebView alloc] initWithFrame:CGRectZero];
+        self.webView.translatesAutoresizingMaskIntoConstraints=NO;
+        self.webView.navigationDelegate=self;
+        self.webView.allowsBackForwardNavigationGestures=YES;
+        [self.view addSubview:self.webView];
+        self.progressView=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        self.progressView.translatesAutoresizingMaskIntoConstraints=NO;
+        [self.view addSubview:self.progressView];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.progressView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+            [self.progressView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [self.progressView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [self.webView.topAnchor constraintEqualToAnchor:self.progressView.bottomAnchor],
+            [self.webView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+            [self.webView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [self.webView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
+        ]];
+        [self.webView addObserver:self forKeyPath:@"estimatedProgress" options:NSKeyValueObservingOptionNew context:nil];
+        if(url) [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
+        self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"] style:UIBarButtonItemStylePlain target:self action:@selector(reloadPage)];
+        self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"关闭" style:UIBarButtonItemStylePlain target:self action:@selector(closePage)];
+    }
+    return self;
+}
+- (void)dealloc {
+    @try { [self.webView removeObserver:self forKeyPath:@"estimatedProgress"]; } @catch (__unused NSException *e) {}
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
+    if(object==self.webView && [keyPath isEqual:@"estimatedProgress"]) {
+        self.progressView.progress=self.webView.estimatedProgress;
+        self.progressView.hidden=self.webView.estimatedProgress>=1.0;
+    } else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+- (void)reloadPage { [self.webView reload]; }
+- (void)closePage { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation { self.progressView.hidden=NO; self.progressView.progress=0.05; }
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation { self.progressView.progress=1.0; self.progressView.hidden=YES; }
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error { self.progressView.hidden=YES; }
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error { self.progressView.hidden=YES; }
+@end
+
 @interface ChouXiangPaiHomeController : UITableViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
@@ -274,7 +328,7 @@
     [self continueWithPickedDocumentURL:url];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0?3:3; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0?4:3; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return section==0?@"GitHub 软件源":@"仓库内容与状态";
 }
@@ -282,10 +336,10 @@
     static NSString *identifier=@"XPHomeAction";
     UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
     if(!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
-    NSArray *titles=@[@"连接设置 / Token",@"上传 DEB",@"上传图片到 assets/icons",@"文件浏览 / 图片预览 / 替换 / 删除",@"Metadata 管理 / 新建 / 编辑",@"查看最近构建状态"];
-    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持单选或多选，发布当前版本或归档历史版本",@"支持单选或多选 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
-    NSArray *symbols=@[@"key.horizontal",@"shippingbox",@"photo",@"folder",@"doc.text.magnifyingglass",@"hammer"];
-    NSInteger index=indexPath.section*3+indexPath.row;
+    NSArray *titles=@[@"连接设置 / Token",@"上传 DEB",@"GitHub 网页上传",@"上传图片到 assets/icons",@"文件浏览 / 图片预览 / 替换 / 删除",@"Metadata 管理 / 新建 / 编辑",@"查看最近构建状态"];
+    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持单选或多选，发布当前版本或归档历史版本",@"在 App 内打开 GitHub 官方上传页面，可使用网页文件选择器上传 iCloud 文件",@"支持单选或多选 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
+    NSArray *symbols=@[@"key.horizontal",@"shippingbox",@"safari",@"photo",@"folder",@"doc.text.magnifyingglass",@"hammer"];
+    NSInteger index=indexPath.section==0?indexPath.row:4+indexPath.row;
     cell.textLabel.text=titles[index];
     cell.textLabel.numberOfLines=2;
     cell.detailTextLabel.text=details[index];
@@ -301,10 +355,11 @@
     switch(index) {
         case 0: [self configureRepository:nil]; break;
         case 1: [self chooseDeb:nil]; break;
-        case 2: [self chooseIcon:nil]; break;
-        case 3: [self browseRepository:nil]; break;
-        case 4: [self manageMetadata:nil]; break;
-        case 5: [self checkBuildStatus:nil]; break;
+        case 2: [self openGitHubWebUpload:nil]; break;
+        case 3: [self chooseIcon:nil]; break;
+        case 4: [self browseRepository:nil]; break;
+        case 5: [self manageMetadata:nil]; break;
+        case 6: [self checkBuildStatus:nil]; break;
     }
 }
 - (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [[self visiblePresenter] presentViewController:a animated:YES completion:nil]; }
@@ -332,6 +387,33 @@
 }
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
+- (void)openGitHubWebUpload:(id)sender {
+    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"GitHub 网页上传" message:@"将在丑象派内部打开 GitHub 官方网页。首次使用需要在此页面登录 GitHub；登录状态由 WKWebView 保存，与 Safari 登录状态分开。上传和提交由 GitHub 网页完成。请选择目标目录。" preferredStyle:UIAlertControllerStyleActionSheet];
+    [choice addAction:[UIAlertAction actionWithTitle:@"pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self presentGitHubWebUploadForDirectory:@"pool/main"]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self promptGitHubWebOldDirectory]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *pop=choice.popoverPresentationController;
+    pop.sourceView=self.view;
+    pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
+    [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
+}
+- (void)promptGitHubWebOldDirectory {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称，网页将打开 pool/old/插件名称/ 上传页面。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"插件名称"; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSString *folder=[(a.textFields.firstObject.text?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqual:@"."]) { [self showMessage:@"目录名称无效" message:@"请输入不含斜杠或路径符号的插件目录名称。"]; return; }
+        [self presentGitHubWebUploadForDirectory:[NSString stringWithFormat:@"pool/old/%@",folder]];
+    }]];
+    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
+}
+- (void)presentGitHubWebUploadForDirectory:(NSString *)directory {
+    XPGitHubWebUploadController *web=[[XPGitHubWebUploadController alloc] initWithDirectory:directory];
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:web];
+    nav.modalPresentationStyle=UIModalPresentationFullScreen;
+    [[self visiblePresenter] presentViewController:nav animated:YES completion:nil];
+}
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
