@@ -300,7 +300,21 @@
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO; [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *url=urls.firstObject; if(!url)return;
+    NSURL *url=urls.firstObject;
+    if(!url)return;
+    // Wait until Files picker is fully dismissed before presenting the upload confirmation.
+    [controller dismissViewControllerAnimated:YES completion:^{
+        [self handlePickedDocumentURL:url];
+    }];
+}
+// Compatibility callback for older document-picker implementations.
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    if(!url)return;
+    [controller dismissViewControllerAnimated:YES completion:^{
+        [self handlePickedDocumentURL:url];
+    }];
+}
+- (void)handlePickedDocumentURL:(NSURL *)url {
     NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
     if([replace isKindOfClass:NSDictionary.class] && replace[@"replacePath"]) {
         BOOL access=[url startAccessingSecurityScopedResource]; NSData *replacement=[NSData dataWithContentsOfURL:url]; if(access)[url stopAccessingSecurityScopedResource];
