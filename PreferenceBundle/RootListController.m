@@ -329,7 +329,7 @@
 }
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
-    NSArray *types=image?@[UTType.png,UTType.jpeg,UTType.webp]:@[UTTypeItem];
+    NSArray *types=image?@[UTTypePNG,UTTypeJPEG,UTTypeWebP]:@[UTTypeItem];
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO;
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
