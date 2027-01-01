@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.6.5
+
+- 修正文件选择器的 Uniform Type Identifiers 调用，改用 Objective-C 类方法和系统类型常量，避免 Swift 风格语法导致 Objective-C 编译失败。
+- rootless 构建最低目标版本调整为 iOS 15.0，并同步软件包最低固件依赖；rootless 环境不支持 iOS 14。
+
+
 ## 0.6.4
 
 - GitHub API 错误增加 HTTP 状态码、错误详情和分类排查建议，覆盖 Token、权限、速率限制、资源不存在、并发冲突及参数错误。
