@@ -337,7 +337,7 @@
     UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
     if(!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
     NSArray *titles=@[@"连接设置 / Token",@"上传 DEB",@"GitHub 网页上传",@"上传图片到 assets/icons",@"文件浏览 / 图片预览 / 替换 / 删除",@"Metadata 管理 / 新建 / 编辑",@"查看最近构建状态"];
-    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"支持单选或多选，发布当前版本或归档历史版本",@"在 App 内打开 GitHub 官方上传页面，可使用网页文件选择器上传 iCloud 文件",@"支持单选或多选 PNG、JPG、JPEG、WEBP",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
+    NSArray *details=@[@"配置 GitHub Fine-grained PAT 并测试连接",@"单个文件使用丑象派上传；多个文件使用 GitHub 网页上传",@"在 App 内打开 GitHub 官方网页，支持多文件选择和提交",@"单个图片使用丑象派上传；多个图片使用 GitHub 网页上传",@"浏览仓库文件，支持预览、替换和删除",@"维护软件包 Metadata 与高级 JSON",@"查看 GitHub Actions 最近一次构建"];
     NSArray *symbols=@[@"key.horizontal",@"shippingbox",@"safari",@"photo",@"folder",@"doc.text.magnifyingglass",@"hammer"];
     NSInteger index=indexPath.section==0?indexPath.row:4+indexPath.row;
     cell.textLabel.text=titles[index];
@@ -385,8 +385,22 @@
     }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
-- (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
-- (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
+- (void)chooseDeb:(id)specifier {
+    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"上传 DEB" message:@"单个文件由丑象派直接上传；多个文件请使用 GitHub 网页上传。" preferredStyle:UIAlertControllerStyleActionSheet];
+    [choice addAction:[UIAlertAction actionWithTitle:@"选择单个文件（丑象派上传）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem]]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"上传多个文件（GitHub 网页）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self openGitHubWebUpload:nil]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *pop=choice.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
+    [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
+}
+- (void)chooseIcon:(id)specifier {
+    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"上传图片" message:@"单张图片由丑象派直接上传；多张图片请使用 GitHub 网页上传。" preferredStyle:UIAlertControllerStyleActionSheet];
+    [choice addAction:[UIAlertAction actionWithTitle:@"选择单张图片（丑象派上传）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage]]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"上传多张图片（GitHub 网页）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ self.uploadDirectory=@"assets/icons"; [self presentGitHubWebUploadForDirectory:@"assets/icons"]; }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *pop=choice.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
+    [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
+}
 - (void)openGitHubWebUpload:(id)sender {
     UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"GitHub 网页上传" message:@"将在丑象派内部打开 GitHub 官方网页。首次使用需要在此页面登录 GitHub；登录状态由 WKWebView 保存，与 Safari 登录状态分开。上传和提交由 GitHub 网页完成。请选择目标目录。" preferredStyle:UIAlertControllerStyleActionSheet];
     [choice addAction:[UIAlertAction actionWithTitle:@"pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self presentGitHubWebUploadForDirectory:@"pool/main"]; }]];
@@ -417,7 +431,7 @@
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
-    picker.allowsMultipleSelection=YES;
+    picker.allowsMultipleSelection=NO;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
     [self presentDocumentPicker:picker];
 }
@@ -433,11 +447,9 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if(urls.count>1) {
-        // Acquire every security-scoped URL while still inside the picker callback.
-        NSMutableDictionary *scopes=[NSMutableDictionary dictionary];
-        for(NSURL *url in urls) scopes[url.absoluteString?:url.path]=@([url startAccessingSecurityScopedResource]);
-        objc_setAssociatedObject(self,@selector(handlePickedDocumentURLs:),scopes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [self handlePickedDocumentURLs:urls];
+        // Multi-file transfers are intentionally handled by GitHub's web uploader.
+        if([self.uploadDirectory isEqual:@"assets/icons"]) [self presentGitHubWebUploadForDirectory:@"assets/icons"];
+        else [self openGitHubWebUpload:nil];
         return;
     }
     [self continueWithPickedDocumentURL:urls.firstObject];
