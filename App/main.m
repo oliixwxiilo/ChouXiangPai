@@ -16,6 +16,14 @@
     [self.window makeKeyAndVisible];
     return YES;
 }
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
+    if(!url) return NO;
+    NSLog(@"[ChouXiangPai] application:openURL received: %@",url.absoluteString);
+    dispatch_async(dispatch_get_main_queue(),^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"XPReceiveExternalDocument" object:url];
+    });
+    return YES;
+}
 @end
 
 int main(int argc,char *argv[]) {
