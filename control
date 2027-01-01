@@ -1,6 +1,6 @@
 Package: com.oliixwxiilo.chouxiangpai
 Name: 抽象派
-Version: 0.2.0
+Version: 0.3.0
 Architecture: iphoneos-arm64
 Description: GitHub Sileo 软件源管理工具，支持 DEB、图标及 Metadata 管理。
 Maintainer: oliixwxiilo
