@@ -337,9 +337,11 @@
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // UIDocument owns the security-scoped URL lifecycle and coordinates access.
-    NSLog(@"[ChouXiangPai] Picked document for UIDocument: %@ (fileURL=%d)",url.lastPathComponent,url.isFileURL);
-    [self handlePickedDocumentURL:url securityScopeStarted:NO];
+    // Acquire the security-scoped extension immediately inside the picker callback.
+    // UIDocument coordinates file access, but it does NOT acquire the caller's sandbox extension.
+    BOOL scopedAccess=[url startAccessingSecurityScopedResource];
+    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, securityScope=%d)",url.lastPathComponent,url.isFileURL,scopedAccess);
+    [self handlePickedDocumentURL:url securityScopeStarted:scopedAccess];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     [self continueWithPickedDocumentURL:urls.firstObject];
@@ -363,15 +365,16 @@ static NSString *XPFileErrorDetails(NSError *error) {
     return [parts componentsJoinedByString:@"\n"];
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
-    // Keep UIDocument as the sole owner of external URL access. Record the
-    // provider's real NSError chain so iCloud/File Provider failures are diagnosable.
+    // The caller starts the security scope immediately in the picker delegate.
+    // Keep it alive until UIDocument has completely finished reading and closing.
     XPBinaryDocument *document=[[XPBinaryDocument alloc] initWithFileURL:url];
-    NSLog(@"[ChouXiangPai] UIDocument open begin: %@, fileURL=%d",url.lastPathComponent,url.isFileURL);
+    NSLog(@"[ChouXiangPai] UIDocument open begin: %@, fileURL=%d, securityScope=%d",url.lastPathComponent,url.isFileURL,access);
     [document openWithCompletionHandler:^(BOOL success) {
         if(!success) {
             NSError *error=document.documentReadError;
             if(!error) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"UIDocument 打开失败，documentState=%lu。",(unsigned long)document.documentState]}];
             NSLog(@"[ChouXiangPai] UIDocument open failed: %@; %@",url.lastPathComponent,XPFileErrorDetails(error));
+            if(access) [url stopAccessingSecurityScopedResource];
             if(completion)completion(nil,error);
             return;
         }
@@ -381,6 +384,7 @@ static NSString *XPFileErrorDetails(NSError *error) {
             NSError *error=nil;
             if(!data) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:@"文件已打开，但 UIDocument 没有返回文件数据。"}];
             if(!closeSuccess) NSLog(@"[ChouXiangPai] UIDocument close warning: %@",url.lastPathComponent);
+            if(access) [url stopAccessingSecurityScopedResource];
             if(completion)completion(data,error);
         }];
     }];
