@@ -53,7 +53,7 @@ static NSString * const XPBranch = @"main";
 }
 - (NSString *)encodedPath:(NSString *)path {
     NSMutableCharacterSet *allowed=[NSCharacterSet.URLPathAllowedCharacterSet mutableCopy];
-    [allowed removeCharactersInString:@"/?#"];
+    [allowed removeCharactersInString:@"/?#%"];
     NSMutableArray *parts=[NSMutableArray array];
     for (NSString *part in [path componentsSeparatedByString:@"/"]) [parts addObject:[part stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: part];
     return [parts componentsJoinedByString:@"/"];
@@ -171,7 +171,12 @@ static NSString * const XPBranch = @"main";
         NSString *blob=[data base64EncodedStringWithOptions:0];
         [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":blob,@"encoding":@"base64"} completion:^(id blobResult,NSError *blobError) {
             if(blobError) { completion(blobError); return; }
-            NSDictionary *entry=@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobResult[@"sha"]};
+            NSString *blobSHA=[blobResult[@"sha"] isKindOfClass:NSString.class]?blobResult[@"sha"]:nil;
+            if(!blobSHA.length) {
+                completion([NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"GitHub 已接收文件内容，但没有返回有效的 Blob SHA，未创建提交。"}]);
+                return;
+            }
+            NSDictionary *entry=@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobSHA};
             [self commitTreeEntries:@[entry] message:message retryCount:0 completion:completion];
         }];
     }];
