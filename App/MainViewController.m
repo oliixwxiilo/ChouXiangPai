@@ -297,6 +297,7 @@
 }
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
+static NSString *XPFileErrorDetails(NSError *error);
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     // Import mode returns a provider-created local copy. This path deliberately does
     // not use the open-in-place security-scope/NSFileCoordinator reader below.
