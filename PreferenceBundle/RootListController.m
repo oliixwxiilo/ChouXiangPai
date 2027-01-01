@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 
 @interface XPRepoBrowserController : UITableViewController
+- (instancetype)initWithPath:(NSString *)path;
 @property(nonatomic,copy) NSString *directoryPath;
 @property(nonatomic,strong) NSArray<NSDictionary *> *entries;
 @property(nonatomic,copy) void (^fileHandler)(NSDictionary *item);
