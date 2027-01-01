@@ -327,12 +327,14 @@
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 static NSString *XPFileErrorDetails(NSError *error);
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Use open-in-place for both local and iCloud documents. Import-copy mode
-    // was observed to ignore taps on downloaded iCloud Drive files on-device.
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    // Import mode asks the document provider to materialize a copy for this app.
+    // The returned URL is then read locally; no provider URL or security scope is retained.
+    NSMutableArray<NSString *> *identifiers=[NSMutableArray array];
+    for(UTType *type in types) if(type.identifier.length) [identifiers addObject:type.identifier];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:identifiers inMode:UIDocumentPickerModeImport];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
-    NSLog(@"[ChouXiangPai] Present open-in-place picker, types=%@",[types valueForKey:@"identifier"]);
+    NSLog(@"[ChouXiangPai] Present IMPORT picker, types=%@",identifiers);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
 - (void)continueWithPickedDocumentURL:(NSURL *)url {
@@ -340,9 +342,8 @@ static NSString *XPFileErrorDetails(NSError *error);
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // Defer security-scope acquisition to the same worker task that coordinates and reads.
-    // This keeps the provider grant active on the thread performing the coordinated access.
-    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, scope acquisition deferred, URL=%@)",url.lastPathComponent,url.isFileURL,url.absoluteString);
+    // UIDocumentPickerModeImport returns an app-readable imported copy.
+    NSLog(@"[ChouXiangPai] Imported document callback: %@ (fileURL=%d, exists=%d, URL=%@)",url.lastPathComponent,url.isFileURL,[[NSFileManager defaultManager] fileExistsAtPath:url.path],url.absoluteString);
     [self handlePickedDocumentURL:url securityScopeStarted:NO];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -370,42 +371,24 @@ static NSString *XPFileErrorDetails(NSError *error) {
     return [parts componentsJoinedByString:@"\\n"];
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted))completion {
-    // UIDocument manages security-scoped access and file coordination for external documents.
+    // Import mode gives the app a local copy. Read that copy directly and do not
+    // call startAccessingSecurityScopedResource or UIDocument on the provider URL.
     (void)access;
-    XPExternalDataDocument *document=[[XPExternalDataDocument alloc] initWithFileURL:url];
-    __block BOOL finished=NO;
-    void (^finishOnce)(NSData *,NSError *)=^(NSData *data,NSError *error) {
-        BOOL shouldFinish=NO;
-        @synchronized(document) {
-            if(!finished) { finished=YES; shouldFinish=YES; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSError *readError=nil;
+        NSData *data=nil;
+        BOOL exists=[[NSFileManager defaultManager] fileExistsAtPath:url.path];
+        if(!url.isFileURL || !exists) {
+            readError=[NSError errorWithDomain:@"ChouXiangPai.Import" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者没有返回可读取的本地导入副本。请重新选择文件；如果文件在 iCloud 中，请先确认下载完成。",NSFilePathErrorKey:url.path?:@""}];
+        } else {
+            data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError];
+            if(data.length==0 && !readError) {
+                readError=[NSError errorWithDomain:@"ChouXiangPai.Import" code:2 userInfo:@{NSLocalizedDescriptionKey:@"导入的文件为空或无法读取。",NSFilePathErrorKey:url.path?:@""}];
+            }
         }
-        if(shouldFinish && completion) {
-            dispatch_async(dispatch_get_main_queue(),^{ completion(data,error,YES); });
-        }
-    };
-    NSLog(@"[ChouXiangPai] UIDocument open begin: %@, URL=%@",url.lastPathComponent,url.absoluteString);
-    // File Provider implementations may never call UIDocument's completion handler.
-    // Do not leave the app's busy UI spinning forever in that case.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        NSError *timeout=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:45 userInfo:@{NSLocalizedDescriptionKey:@"等待 iCloud／文件提供者响应超过 45 秒。文件提供者没有完成 UIDocument 打开操作；请确认文件已下载，或先将文件复制到“我的 iPhone”后重试。",NSFilePathErrorKey:url.path?:@""}];
-        BOOL timedOut=NO;
-        @synchronized(document) { if(!finished) timedOut=YES; }
-        if(timedOut) {
-            NSLog(@"[ChouXiangPai] UIDocument open TIMEOUT after 45s: %@, state=%lu",url.lastPathComponent,(unsigned long)document.documentState);
-            finishOnce(nil,timeout);
-        }
+        NSLog(@"[ChouXiangPai] Imported-copy read %@: %@, exists=%d, bytes=%lu, error=%@",data?@"success":@"failed",url.lastPathComponent,exists,(unsigned long)data.length,readError?XPFileErrorDetails(readError):@"none");
+        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,NO); });
     });
-    [document openWithCompletionHandler:^(BOOL success) {
-        NSData *data=success?[document.loadedData copy]:nil;
-        NSError *readError=success?nil:(document.readError?:[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:1 userInfo:@{NSLocalizedDescriptionKey:@"UIDocument 无法打开所选文件。",NSFilePathErrorKey:url.path?:@""}]);
-        NSLog(@"[ChouXiangPai] UIDocument open %@: %@, bytes=%lu, state=%lu, error=%@",success?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,(unsigned long)document.documentState,readError?XPFileErrorDetails(readError):@"none");
-        BOOL wasAlreadyFinished=NO;
-        @synchronized(document) { wasAlreadyFinished=finished; }
-        if(!wasAlreadyFinished) finishOnce(data,readError);
-        [document closeWithCompletionHandler:^(BOOL closeSuccess) {
-            NSLog(@"[ChouXiangPai] UIDocument close %@: %@",closeSuccess?@"success":@"failed",url.lastPathComponent);
-        }];
-    }];
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
     NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
@@ -492,7 +475,7 @@ static NSString *XPFileErrorDetails(NSError *error) {
     NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
     NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
     for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO]; picker.delegate=self; picker.allowsMultipleSelection=NO;
+    NSMutableArray<NSString *> *identifiers=[NSMutableArray array]; for(UTType *type in types) if(type.identifier.length) [identifiers addObject:type.identifier]; UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:identifiers inMode:UIDocumentPickerModeImport]; picker.delegate=self; picker.allowsMultipleSelection=NO; NSLog(@"[ChouXiangPai] Present IMPORT replacement picker, types=%@",identifiers);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
