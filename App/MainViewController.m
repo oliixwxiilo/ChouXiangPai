@@ -402,7 +402,7 @@ static NSString *XPFileErrorDetails(NSError *error) {
     [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError) {
         [self hideBusy];
         if(!data) {
-            [self showMessage:@"读取失败" message:XPFileErrorDetails(readError)];
+            NSString *scopeText=securityScopeStarted?@"成功（startAccessing 返回 YES）":@"失败或不适用（startAccessing 返回 NO）"; NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n安全作用域：%@\nURL：%@\n\n%@",url.lastPathComponent,urlType,scopeText,url.absoluteString?:@"（无）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
             return;
         }
         if(isReplacement) {
