@@ -44,6 +44,9 @@ jobs:
           make clean
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=${{ matrix.scheme }} DEB_ARCH=${{ matrix.deb_arch }}
 
+      - name: Install Debian package tools
+        run: brew install dpkg
+
       - name: Verify package and app bundle
         run: |
           set -e
