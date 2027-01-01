@@ -339,11 +339,11 @@ static NSString *XPFileErrorDetails(NSError *error);
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     // Use Apple's modern document-picker API (iOS 14+) and request an app-owned copy.
     // Full-screen presentation follows the stable pattern used by other iOS file-picker clients.
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
-    NSLog(@"[ChouXiangPai] Present modern OPEN picker asCopy=YES, types=%@",[types valueForKey:@"identifier"]);
+    NSLog(@"[ChouXiangPai] Present modern OPEN picker asCopy=NO, types=%@",[types valueForKey:@"identifier"]);
     [self presentDocumentPickerWithDiagnostics:picker];
 }
 - (void)presentDocumentPickerWithDiagnostics:(UIDocumentPickerViewController *)picker {
@@ -404,23 +404,47 @@ static NSString *XPFileErrorDetails(NSError *error) {
     return [parts componentsJoinedByString:@"\\n"];
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted))completion {
-    // Import mode gives the app a local copy. Read that copy directly and do not
-    // call startAccessingSecurityScopedResource or UIDocument on the provider URL.
-    (void)access;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSError *readError=nil;
-        NSData *data=nil;
-        BOOL exists=[[NSFileManager defaultManager] fileExistsAtPath:url.path];
-        if(!url.isFileURL || !exists) {
-            readError=[NSError errorWithDomain:@"ChouXiangPai.Import" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者没有返回可读取的本地导入副本。请重新选择文件；如果文件在 iCloud 中，请先确认下载完成。",NSFilePathErrorKey:url.path?:@""}];
+        NSError *coordinationError=nil;
+        __block NSError *readError=nil;
+        __block NSData *data=nil;
+        BOOL scopeGranted=access;
+        if(!scopeGranted) scopeGranted=[url startAccessingSecurityScopedResource];
+        NSLog(@"[ChouXiangPai] Coordinated upload read begin: URL=%@, scopeGranted=%d",url.absoluteString,scopeGranted);
+
+        if(!url.isFileURL) {
+            readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者返回的不是本地 file URL，无法执行协调读取。",NSURLErrorKey:url}];
         } else {
-            data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError];
-            if(data.length==0 && !readError) {
-                readError=[NSError errorWithDomain:@"ChouXiangPai.Import" code:2 userInfo:@{NSLocalizedDescriptionKey:@"导入的文件为空或无法读取。",NSFilePathErrorKey:url.path?:@""}];
+            NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateReadingItemAtURL:url
+                                             options:NSFileCoordinatorReadingForUploading
+                                               error:&coordinationError
+                                          byAccessor:^(NSURL *coordinatedURL) {
+                NSLog(@"[ChouXiangPai] NSFileCoordinatorReadingForUploading accessor URL=%@",coordinatedURL.absoluteString);
+                NSError *innerReadError=nil;
+                // The provider's upload URL may be temporary. Read and copy its
+                // bytes before leaving the accessor block.
+                NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&innerReadError];
+                if(readData.length>0) {
+                    data=[readData copy];
+                } else if(innerReadError) {
+                    readError=innerReadError;
+                } else {
+                    readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:2 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者已完成协调，但返回的上传副本为空。",NSFilePathErrorKey:coordinatedURL.path?:@""}];
+                }
+            }];
+            if(!data && !readError) readError=coordinationError;
+            if(!data && !readError) {
+                readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:3 userInfo:@{NSLocalizedDescriptionKey:@"文件协调读取未返回数据，也没有提供具体错误。",NSFilePathErrorKey:url.path?:@""}];
             }
         }
-        NSLog(@"[ChouXiangPai] Imported-copy read %@: %@, exists=%d, bytes=%lu, error=%@",data?@"success":@"failed",url.lastPathComponent,exists,(unsigned long)data.length,readError?XPFileErrorDetails(readError):@"none");
-        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,NO); });
+
+        if(scopeGranted) [url stopAccessingSecurityScopedResource];
+        NSLog(@"[ChouXiangPai] Coordinated upload read %@: %@, bytes=%lu, scopeGranted=%d, coordinationError=%@, readError=%@",
+              data?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,scopeGranted,
+              coordinationError?XPFileErrorDetails(coordinationError):@"none",
+              readError?XPFileErrorDetails(readError):@"none");
+        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,scopeGranted); });
     });
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
@@ -506,9 +530,9 @@ static NSString *XPFileErrorDetails(NSError *error) {
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
     NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self; picker.allowsMultipleSelection=NO; picker.modalPresentationStyle=UIModalPresentationFullScreen;
-    NSLog(@"[ChouXiangPai] Present modern OPEN replacement picker asCopy=YES, types=%@",[types valueForKey:@"identifier"]);
+    NSLog(@"[ChouXiangPai] Present modern OPEN replacement picker asCopy=NO, types=%@",[types valueForKey:@"identifier"]);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentDocumentPickerWithDiagnostics:picker];
 }
