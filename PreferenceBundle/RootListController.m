@@ -344,8 +344,9 @@
 - (void)manageMetadata:(PSSpecifier *)specifier {
     XPMetadataListController *list=[XPMetadataListController new];
     __weak typeof(self) weakSelf=self;
-    list.selectedHandler=^(NSString *path){weakSelf.activePresenter=list; [weakSelf editMetadataAtPath:path];};
-    list.createHandler=^{weakSelf.activePresenter=list; [weakSelf createMetadata];};
+    __weak XPMetadataListController *weakList=list;
+    list.selectedHandler=^(NSString *path){weakSelf.activePresenter=weakList; [weakSelf editMetadataAtPath:path];};
+    list.createHandler=^{weakSelf.activePresenter=weakList; [weakSelf createMetadata];};
     if(self.navigationController)[self.navigationController pushViewController:list animated:YES];
     else {
         UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:list];
