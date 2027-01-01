@@ -298,11 +298,11 @@
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Use the document import mode: iOS copies the selected provider document into
-    // the app sandbox, while retaining compatibility with iCloud Drive and File Providers.
+    // Use the modern open-in-place picker. Import mode was unresponsive with iCloud Drive
+    // on the tested device; keep the provider URL and read it under security-scoped access.
     NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
     for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:typeIdentifiers inMode:UIDocumentPickerModeImport];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
@@ -439,7 +439,7 @@
     NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
     NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
     for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:typeIdentifiers inMode:UIDocumentPickerModeImport]; picker.delegate=self; picker.allowsMultipleSelection=NO;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO]; picker.delegate=self; picker.allowsMultipleSelection=NO;
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
