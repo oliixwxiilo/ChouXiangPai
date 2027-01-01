@@ -249,8 +249,6 @@
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
 @property(nonatomic,strong) NSString *browsePath;
 @property(nonatomic,weak) UIViewController *activePresenter;
-@property(nonatomic,weak) UIDocumentPickerViewController *activeDocumentPicker;
-@property(nonatomic,assign) BOOL documentPickerCallbackReceived;
 @end
 
 @implementation ChouXiangPaiHomeController
@@ -272,7 +270,6 @@
 - (void)xp_receiveExternalDocument:(NSNotification *)notification {
     NSURL *url=[notification.object isKindOfClass:NSURL.class]?notification.object:nil;
     if(!url) return;
-    NSLog(@"[ChouXiangPai] Received external document URL: %@",url.absoluteString);
     self.uploadDirectory=[@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:url.pathExtension.lowercaseString]?@"assets/icons":@"pool/main";
     [self continueWithPickedDocumentURL:url];
 }
@@ -335,127 +332,53 @@
 }
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
-static NSString *XPFileErrorDetails(NSError *error);
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Use Apple's modern document-picker API (iOS 14+) and request an app-owned copy.
-    // Full-screen presentation follows the stable pattern used by other iOS file-picker clients.
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
-    NSLog(@"[ChouXiangPai] Present modern OPEN picker asCopy=NO, types=%@",[types valueForKey:@"identifier"]);
-    [self presentDocumentPickerWithDiagnostics:picker];
+    [self presentDocumentPicker:picker];
 }
-- (void)presentDocumentPickerWithDiagnostics:(UIDocumentPickerViewController *)picker {
-    self.activeDocumentPicker=picker;
-    self.documentPickerCallbackReceived=NO;
-    __weak typeof(self) weakSelf=self;
-    __weak UIDocumentPickerViewController *weakPicker=picker;
-    UIViewController *presenter=[self visiblePresenter];
-    [presenter presentViewController:picker animated:YES completion:^{
-        NSLog(@"[ChouXiangPai] Document picker presentation completed. mode=%ld",(long)picker.documentPickerMode);
-    }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(30*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        typeof(self) strongSelf=weakSelf;
-        UIDocumentPickerViewController *activePicker=weakPicker;
-        if(!strongSelf || !activePicker || strongSelf.activeDocumentPicker!=activePicker || strongSelf.documentPickerCallbackReceived || !activePicker.presentingViewController) return;
-        NSLog(@"[ChouXiangPai] DIAGNOSTIC: picker is still presented after 30s and no selection/cancel callback was received.");
-        UIAlertController *notice=[UIAlertController alertControllerWithTitle:@"文件选择尚未返回" message:@"丑象派已经成功打开系统文件选择器，但暂时没有收到 iOS 返回的文件选择或取消回调。这不是文件读取权限错误。\n\n如果你点击 iCloud 文件后没有反应，请先取消选择器，再到系统「文件」App 中长按该文件，选择「共享」→「丑象派」上传。\n\n此提示用于定位系统文件提供者交互问题，不会影响当前选择器。" preferredStyle:UIAlertControllerStyleAlert];
-        [notice addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-        UIViewController *top=activePicker;
-        while(top.presentedViewController && !top.presentedViewController.isBeingDismissed) top=top.presentedViewController;
-        if(!top.presentedViewController) [top presentViewController:notice animated:YES completion:nil];
-    });
+- (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker {
+    [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
 - (void)continueWithPickedDocumentURL:(NSURL *)url {
     if(!url) {
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // UIDocumentPickerModeImport returns an app-readable imported copy.
-    NSLog(@"[ChouXiangPai] Imported document callback: %@ (fileURL=%d, exists=%d, URL=%@)",url.lastPathComponent,url.isFileURL,[[NSFileManager defaultManager] fileExistsAtPath:url.path],url.absoluteString);
     [self handlePickedDocumentURL:url securityScopeStarted:NO];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
-    NSLog(@"[ChouXiangPai] didPickDocumentsAtURLs callback: count=%lu",(unsigned long)urls.count);
     [self continueWithPickedDocumentURL:urls.firstObject];
 }
-// Compatibility callback for older document-picker implementations.
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
-    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
-    NSLog(@"[ChouXiangPai] didPickDocumentAtURL callback: URL=%@",url.absoluteString);
     [self continueWithPickedDocumentURL:url];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
     objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSLog(@"[ChouXiangPai] Document picker cancelled.");
 }
-static NSString *XPFileErrorDetails(NSError *error) {
-    if(!error) return @"系统没有提供具体错误信息。";
-    NSMutableArray<NSString *> *parts=[NSMutableArray array];
-    NSError *current=error;
-    for(NSUInteger i=0;current && i<5;i++) {
-        NSString *description=current.localizedDescription?:@"未知错误";
-        [parts addObject:[NSString stringWithFormat:@"%@（%@，错误码 %ld）：%@",i?@"底层错误":@"系统错误",current.domain,(long)current.code,description]];
-        current=current.userInfo[NSUnderlyingErrorKey];
-    }
-    return [parts componentsJoinedByString:@"\\n"];
-}
-- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted, NSString *trace))completion {
+- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSError *coordinationError=nil;
         __block NSError *readError=nil;
         __block NSData *data=nil;
-        __block BOOL accessorEntered=NO;
-        __block NSURL *coordinatedResultURL=nil;
         BOOL scopeGranted=access;
-        BOOL startAccessAttempted=NO;
-        if(!scopeGranted) {
-            startAccessAttempted=YES;
-            scopeGranted=[url startAccessingSecurityScopedResource];
-        }
-        NSLog(@"[ChouXiangPai] Coordinated upload read begin: URL=%@, scopeGranted=%d, startAccessAttempted=%d, pickerScopeAlreadyStarted=%d",url.absoluteString,scopeGranted,startAccessAttempted,access);
-
+        if(!scopeGranted) scopeGranted=[url startAccessingSecurityScopedResource];
         if(!url.isFileURL) {
-            readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者返回的不是本地 file URL，无法执行协调读取。",NSURLErrorKey:url}];
+            readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者返回的不是本地文件地址。",NSURLErrorKey:url}];
         } else {
             NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
-            [coordinator coordinateReadingItemAtURL:url
-                                             options:NSFileCoordinatorReadingForUploading
-                                               error:&coordinationError
-                                          byAccessor:^(NSURL *coordinatedURL) {
-                accessorEntered=YES;
-                coordinatedResultURL=coordinatedURL;
-                NSLog(@"[ChouXiangPai] NSFileCoordinatorReadingForUploading accessor URL=%@",coordinatedURL.absoluteString);
-                NSError *innerReadError=nil;
-                NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&innerReadError];
-                if(readData.length>0) {
-                    data=[readData copy];
-                } else if(innerReadError) {
-                    readError=innerReadError;
-                } else {
-                    readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:2 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者已完成协调，但返回的上传副本为空。",NSFilePathErrorKey:coordinatedURL.path?:@""}];
-                }
+            [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingForUploading error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+                NSError *innerError=nil;
+                NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&innerError];
+                if(readData.length) data=[readData copy];
+                else if(innerError) readError=innerError;
             }];
             if(!data && !readError) readError=coordinationError;
-            if(!data && !readError) {
-                readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:3 userInfo:@{NSLocalizedDescriptionKey:@"文件协调读取未返回数据，也没有提供具体错误。",NSFilePathErrorKey:url.path?:@""}];
-            }
         }
-
         if(scopeGranted) [url stopAccessingSecurityScopedResource];
-        NSString *trace=[NSString stringWithFormat:@"安全作用域：%@\n手动授权尝试：%@\n选择器已提供授权：%@\n文件协调：%@\n协调后 URL：%@\n协调错误：%@\n实际读取错误：%@",
-            scopeGranted?@"已取得":@"未取得",
-            startAccessAttempted?@"是":@"否（选择器已传入授权）",
-            access?@"是":@"否",
-            accessorEntered?@"已进入 accessor":@"未进入 accessor",
-            coordinatedResultURL.absoluteString?:@"（无，未取得协调 URL）",
-            coordinationError?XPFileErrorDetails(coordinationError):@"无",
-            readError?XPFileErrorDetails(readError):@"无"];
-        NSLog(@"[ChouXiangPai] Coordinated upload read %@: %@, bytes=%lu, trace=%@",data?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,trace);
-        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,scopeGranted,trace); });
+        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError); });
     });
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
@@ -467,11 +390,17 @@ static NSString *XPFileErrorDetails(NSError *error) {
         [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"];
         return;
     }
-    [self showBusy:@"正在从文件提供者读取文件（iCloud 文件可能需要先下载）…"];
-    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError,BOOL scopeGranted,NSString *trace) {
+    [self showBusy:@"正在读取文件…"];
+    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError) {
         [self hideBusy];
         if(!data) {
-            NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n原始 URL：%@\n\n%@\n\n最终错误：%@",url.lastPathComponent,urlType,url.absoluteString?:@"（无）",trace?:@"（没有诊断信息）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
+            NSString *urlText=url.absoluteString.lowercaseString?:@"";
+            BOOL isICloudFile=[urlText containsString:@"com~apple~clouddocs"] || [urlText containsString:@"mobile%20documents"] || [urlText containsString:@"mobile documents"];
+            if(isICloudFile) {
+                [self showMessage:@"iCloud 文件暂无法直接读取" message:@"请前往系统「文件」App，长按该文件并选择「共享」→「丑象派」上传；也可以先将文件保存到「我的 iPhone」，再返回丑象派选择上传。"];
+            } else {
+                [self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取所选文件。"];
+            }
             return;
         }
         if(isReplacement) {
@@ -545,7 +474,7 @@ static NSString *XPFileErrorDetails(NSError *error) {
     picker.delegate=self; picker.allowsMultipleSelection=NO; picker.modalPresentationStyle=UIModalPresentationFullScreen;
     NSLog(@"[ChouXiangPai] Present modern OPEN replacement picker asCopy=NO, types=%@",[types valueForKey:@"identifier"]);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self presentDocumentPickerWithDiagnostics:picker];
+    [self presentDocumentPicker:picker];
 }
 - (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过丑象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
