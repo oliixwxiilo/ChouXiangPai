@@ -351,21 +351,36 @@
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     // Cancellation is expected; no upload or error alert is needed.
 }
+static NSString *XPFileErrorDetails(NSError *error) {
+    if(!error) return @"系统没有提供具体错误信息。";
+    NSMutableArray<NSString *> *parts=[NSMutableArray array];
+    NSError *current=error;
+    for(NSUInteger i=0;current && i<5;i++) {
+        NSString *description=current.localizedDescription?:@"未知错误";
+        [parts addObject:[NSString stringWithFormat:@"%@（%@，错误码 %ld）：%@",i?@"底层错误":@"系统错误",current.domain,(long)current.code,description]];
+        current=current.userInfo[NSUnderlyingErrorKey];
+    }
+    return [parts componentsJoinedByString:@"\n"];
+}
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
-    // UIDocument automatically starts/stops security-scoped access and performs
-    // NSFileCoordinator-based reads for documents returned by the picker.
+    // Keep UIDocument as the sole owner of external URL access. Record the
+    // provider's real NSError chain so iCloud/File Provider failures are diagnosable.
     XPBinaryDocument *document=[[XPBinaryDocument alloc] initWithFileURL:url];
+    NSLog(@"[ChouXiangPai] UIDocument open begin: %@, fileURL=%d",url.lastPathComponent,url.isFileURL);
     [document openWithCompletionHandler:^(BOOL success) {
         if(!success) {
             NSError *error=document.documentReadError;
-            if(!error) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"UIDocument 无法打开所选文件；请检查文件提供者是否已完成下载，以及系统是否仍授予访问权限。"}];
+            if(!error) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"UIDocument 打开失败，documentState=%lu。",(unsigned long)document.documentState]}];
+            NSLog(@"[ChouXiangPai] UIDocument open failed: %@; %@",url.lastPathComponent,XPFileErrorDetails(error));
             if(completion)completion(nil,error);
             return;
         }
         NSData *data=[document.documentData copy];
+        NSLog(@"[ChouXiangPai] UIDocument open success: %@, bytes=%lu",url.lastPathComponent,(unsigned long)data.length);
         [document closeWithCompletionHandler:^(BOOL closeSuccess) {
             NSError *error=nil;
             if(!data) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:@"文件已打开，但 UIDocument 没有返回文件数据。"}];
+            if(!closeSuccess) NSLog(@"[ChouXiangPai] UIDocument close warning: %@",url.lastPathComponent);
             if(completion)completion(data,error);
         }];
     }];
@@ -383,7 +398,7 @@
     [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError) {
         [self hideBusy];
         if(!data) {
-            [self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取文件。请确认 iCloud 文件已下载完成后重试。"];
+            [self showMessage:@"读取失败" message:XPFileErrorDetails(readError)];
             return;
         }
         if(isReplacement) {
