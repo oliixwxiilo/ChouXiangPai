@@ -11,35 +11,50 @@ permissions:
 
 jobs:
   build:
-    name: Build rootless DEB
+    name: Build ${{ matrix.label }}
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Rootless
+            scheme: rootless
+            deb_arch: iphoneos-arm64
+          - label: RootHide
+            scheme: roothide
+            deb_arch: iphoneos-arm64e
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up Theos
+      - name: Set up RootHide-compatible Theos
         uses: waruhachi/theos-action@v2.6.6
         with:
-          theos-src: 'theos/theos'
+          theos-src: 'roothide/theos'
           theos-branch: 'master'
           sdks-src: 'theos/sdks'
           sdks-branch: 'master'
 
       - name: Build package
         run: |
+          set -e
           make clean
-          make package FINALPACKAGE=1
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=${{ matrix.scheme }} DEB_ARCH=${{ matrix.deb_arch }}
 
-      - name: Verify DEB output
+      - name: Verify package and app bundle
         run: |
           set -e
           ls -lah packages/
-          test -n "$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
+          DEB="$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$DEB"
+          dpkg-deb -f "$DEB" Package
+          dpkg-deb -f "$DEB" Version
+          dpkg-deb -c "$DEB" | grep -E 'Applications/ChouXiangPai.app/(ChouXiangPai|Info.plist)'
 
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChouXiangPai-0.6.5-rootless
+          name: ChouXiangPai-0.7.0-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
           retention-days: 30
