@@ -312,13 +312,12 @@
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // Start the provider security scope immediately in the picker callback, then
-    // read and upload automatically. No extra confirmation step is needed.
+    // A document-provider URL is only guaranteed to be accessible while its
+    // security scope is active. Do not defer the first access after the picker
+    // callback: begin coordination immediately and copy the bytes eagerly.
     BOOL securityScopeStarted=[url startAccessingSecurityScopedResource];
-    NSLog(@"[ChouXiangPai] Picked document: %@ (securityScope=%d)",url.lastPathComponent,securityScopeStarted);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        [self handlePickedDocumentURL:url securityScopeStarted:securityScopeStarted];
-    });
+    NSLog(@"[ChouXiangPai] Picked document: %@ (securityScope=%d, fileURL=%d)",url.lastPathComponent,securityScopeStarted,url.isFileURL);
+    [self handlePickedDocumentURL:url securityScopeStarted:securityScopeStarted];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     [self continueWithPickedDocumentURL:urls.firstObject];
@@ -331,23 +330,17 @@
     // Cancellation is expected; no upload or error alert is needed.
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
-    // Keep the security scope active for the complete, non-mapped read. A mapped
-    // NSData may access the provider file lazily after the scope has been released.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
         NSError *coordinationError=nil;
         __block NSData *fileData=nil;
         __block NSError *readError=nil;
-        [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+        // ForUploading asks File Provider to materialize a readable temporary
+        // copy. The coordinated URL is valid inside this accessor, so eagerly
+        // load its bytes before the provider releases that temporary file.
+        [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingForUploading error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
             fileData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&readError];
         }];
-        if(!fileData && coordinationError) {
-            // Some File Provider implementations reject coordinated reads for
-            // open-in-place URLs; try a normal eager read before releasing scope.
-            NSError *fallbackError=nil;
-            fileData=[NSData dataWithContentsOfURL:url options:0 error:&fallbackError];
-            if(!fileData) readError=fallbackError?:coordinationError;
-        }
         if(access)[url stopAccessingSecurityScopedResource];
         NSError *finalError=readError?:coordinationError;
         dispatch_async(dispatch_get_main_queue(), ^{
