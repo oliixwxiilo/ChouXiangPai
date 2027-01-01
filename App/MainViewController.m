@@ -235,6 +235,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title=@"丑象派";
+    NSString *version=NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"—";
+    self.navigationItem.prompt=[NSString stringWithFormat:@"版本 %@ · GitHub 软件源管理",version];
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.tableView.rowHeight=72;
     self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
