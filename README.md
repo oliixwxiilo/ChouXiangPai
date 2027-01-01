@@ -2,7 +2,7 @@
 
 **抽象派** 是面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前源码版本为 0.2.0 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
+> 当前源码版本为 0.3.0 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
 
 ## 当前源码功能
 
@@ -13,6 +13,9 @@
 - 浏览 `metadata/packages/`，创建 Metadata JSON、编辑常用字段，或使用完整 JSON 编辑器。
 - 编辑已有 Metadata 时携带读取到的 Git Blob SHA，通过 GitHub Contents API 更新；并发修改会由 GitHub API 冲突机制拒绝。
 - 查询最近一次 GitHub Actions 运行状态。
+- 浏览软件源仓库目录与文件。
+- 预览小型图片文件；替换现有文件需明确确认，并使用原文件 SHA。
+- 删除文件前二次确认，使用 GitHub Contents API 生成删除提交。
 
 ## 默认关联软件源
 
@@ -42,6 +45,7 @@ Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给�
 - Metadata 字段名称与软件源现有 Actions 所要求的 JSON Schema 尚需用真实 Metadata 样本核对；目前表单采用通用字段名，复杂结构可用高级 JSON 编辑器。
 - 文件删除、图片预览 / 替换 / 删除、批量上传。
 - Actions 详细日志与部署结果检查。
+- 图片预览依赖 GitHub Contents API 返回内联内容；大于 API 内联限制的文件无法直接预览。
 - 超大 DEB 的 Git LFS 或 Release 资产方案。
 - RootHide 兼容性、rootless 文件访问权限与目标设备回归测试。
 - Theos 编译、安装和实机测试。
