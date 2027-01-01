@@ -2,7 +2,7 @@
 
 **抽象派** 是面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前源码版本为 0.6.4 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
+> 当前源码版本为 0.6.5 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
 
 ## 当前源码功能
 
@@ -19,6 +19,7 @@
 - GitHub API 路径按单个路径段进行安全编码；根目录浏览使用标准 `/contents` 请求路径。
 - API 错误提示区分 Token 失效、权限不足 / 速率限制、资源不存在、并发冲突和参数错误，并附带排查建议；网络错误和响应 JSON 解析错误也会单独提示。
 - Token 输入框留空不会覆盖现有凭据；清除 Token 需要单独执行并二次确认。
+- 文件选择器使用 Objective-C 版 Uniform Type Identifiers API，避免误用 Swift 初始化器语法。
 - 文件操作跟随当前浏览器页面展示；替换或删除后自动刷新目录，Metadata 保存后刷新列表。高级 JSON 保存成功后返回 Metadata 列表。
 - 预览小型图片文件；替换现有文件需明确确认，并使用原文件 SHA。
 - 删除文件前二次确认，使用 GitHub Contents API 生成删除提交。
@@ -35,7 +36,7 @@
 
     make package FINALPACKAGE=1
 
-产物位于 `.theos/packages/`。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e。
+产物位于 `.theos/packages/`。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e，最低系统版本为 iOS 15.0（rootless 越狱环境要求 iOS 15+）。
 
 ## Token 权限
 
