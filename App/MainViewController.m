@@ -298,14 +298,37 @@
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Use the modern open-in-place picker. Import mode was unresponsive with iCloud Drive
-    // on the tested device; keep the provider URL and read it under security-scoped access.
-    NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
-    for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    // Import mode returns a provider-created local copy. This path deliberately does
+    // not use the open-in-place security-scope/NSFileCoordinator reader below.
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
+    objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSLog(@"[ChouXiangPai] Present import-copy picker, types=%@",[types valueForKey:@"identifier"]);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
+}
+- (void)handleImportedCopyURL:(NSURL *)url {
+    if(!url) {
+        [self showMessage:@"导入失败" message:@"文件选择器没有返回导入副本地址。"];
+        return;
+    }
+    NSError *attributesError=nil;
+    NSDictionary *attributes=[[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:&attributesError];
+    NSLog(@"[ChouXiangPai] Import callback: URL=%@ exists=%d size=%@ attrsError=%@",url.absoluteString,[[NSFileManager defaultManager] fileExistsAtPath:url.path],attributes[NSFileSize]?:@"unknown",attributesError?XPFileErrorDetails(attributesError):@"none");
+    NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"imported-file";
+    NSString *snapshotName=[NSString stringWithFormat:@"XPP-import-%@-%@",NSUUID.UUID.UUIDString,name];
+    NSURL *snapshotURL=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:snapshotName]];
+    NSError *copyError=nil;
+    BOOL copied=[[NSFileManager defaultManager] copyItemAtURL:url toURL:snapshotURL error:&copyError];
+    if(!copied) {
+        NSString *message=[NSString stringWithFormat:@"导入副本：%@\n源 URL：%@\n文件存在：%d\n\n%@",name,url.absoluteString,[[NSFileManager defaultManager] fileExistsAtPath:url.path],XPFileErrorDetails(copyError)];
+        [self showMessage:@"导入副本复制失败" message:message];
+        NSLog(@"[ChouXiangPai] Import snapshot failed: %@",XPFileErrorDetails(copyError));
+        return;
+    }
+    NSLog(@"[ChouXiangPai] Import snapshot copied: %@ -> %@",url.path,snapshotURL.path);
+    // The provider URL is temporary. Continue only from our app-owned snapshot.
+    [self handlePickedDocumentURL:snapshotURL securityScopeStarted:NO];
 }
 - (void)continueWithPickedDocumentURL:(NSURL *)url {
     if(!url) {
@@ -319,14 +342,29 @@
     [self handlePickedDocumentURL:url securityScopeStarted:scopedAccess];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [self continueWithPickedDocumentURL:urls.firstObject];
+    BOOL importCopy=[objc_getAssociatedObject(self,@selector(handleImportedCopyURL:)) boolValue];
+    NSLog(@"[ChouXiangPai] didPickDocumentsAtURLs callback: count=%lu importCopy=%d",(unsigned long)urls.count,importCopy);
+    if(importCopy) {
+        objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self handleImportedCopyURL:urls.firstObject];
+    } else {
+        [self continueWithPickedDocumentURL:urls.firstObject];
+    }
 }
 // Compatibility callback for older document-picker implementations.
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
-    [self continueWithPickedDocumentURL:url];
+    BOOL importCopy=[objc_getAssociatedObject(self,@selector(handleImportedCopyURL:)) boolValue];
+    NSLog(@"[ChouXiangPai] didPickDocumentAtURL callback: importCopy=%d URL=%@",importCopy,url.absoluteString);
+    if(importCopy) {
+        objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self handleImportedCopyURL:url];
+    } else {
+        [self continueWithPickedDocumentURL:url];
+    }
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    // Cancellation is expected; no upload or error alert is needed.
+    objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSLog(@"[ChouXiangPai] Document picker cancelled.");
 }
 static NSString *XPFileErrorDetails(NSError *error) {
     if(!error) return @"系统没有提供具体错误信息。";
