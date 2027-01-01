@@ -9,6 +9,7 @@
 - 修正源码 README 的当前版本与验证说明。
 - 首页导航栏显示当前 App 版本。
 - 最近构建状态仅查询软件源 Pages 构建与部署工作流，避免误显示横幅同步等其他 Actions 任务。
+- 修正「打开 GitHub Actions」跳转地址，直接打开丑象派源码仓库的 Actions 页面。
 - GitHub Actions 增加并发控制，连续推送时取消已过时的构建任务。
 - Rootless 与 RootHide 双构建需以本版本 Actions 结果为准；实机功能仍需回归验证。
 
