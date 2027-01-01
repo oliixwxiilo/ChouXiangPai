@@ -33,24 +33,80 @@ static NSString * const XPBranch = @"main";
     for (NSString *part in [path componentsSeparatedByString:@"/"]) [parts addObject:[part stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: part];
     return [parts componentsJoinedByString:@"/"];
 }
+- (NSError *)apiErrorForStatus:(NSInteger)status payload:(id)payload headers:(NSDictionary *)headers {
+    NSString *apiMessage=[payload isKindOfClass:NSDictionary.class] && [payload[@"message"] isKindOfClass:NSString.class] ? payload[@"message"] : nil;
+    NSString *detail=apiMessage.length?apiMessage:@"GitHub 未返回详细错误信息。";
+    NSArray *items=[payload isKindOfClass:NSDictionary.class] && [payload[@"errors"] isKindOfClass:NSArray.class] ? payload[@"errors"] : nil;
+    if(items.count) {
+        NSMutableArray *parts=[NSMutableArray array];
+        for(id item in items) {
+            if([item isKindOfClass:NSString.class])[parts addObject:item];
+            else if([item isKindOfClass:NSDictionary.class]) {
+                NSString *message=item[@"message"]?:item[@"code"]?:item[@"field"];
+                if([message isKindOfClass:NSString.class])[parts addObject:message];
+            }
+        }
+        if(parts.count)detail=[NSString stringWithFormat:@"%@（%@）",detail,[parts componentsJoinedByString:@"；"]];
+    }
+    NSString *advice=nil;
+    switch(status) {
+        case 401: advice=@"请检查 Fine-grained PAT 是否有效、是否已过期，并重新配置 Token。"; break;
+        case 403: {
+            NSString *remaining=headers[@"X-RateLimit-Remaining"]?:headers[@"x-ratelimit-remaining"];
+            NSString *retry=headers[@"Retry-After"]?:headers[@"retry-after"];
+            if([remaining isEqual:@"0"])advice=[NSString stringWithFormat:@"GitHub API 请求次数已用完。请稍后重试%@。",retry.length?[NSString stringWithFormat:@"（Retry-After: %@）",retry]:@""];
+            else advice=@"当前 Token 可能缺少所需权限，或 GitHub 暂时限制了请求。请确认仓库 Contents 权限；查询 Actions 时还需要 Actions 只读权限。";
+            break;
+        }
+        case 404: advice=@"目标仓库或文件不存在；对于私有仓库，权限不足时 GitHub 也可能返回 404。请检查仓库名称、分支和 Token 权限。"; break;
+        case 409: advice=@"仓库内容已发生变化或发生并发冲突。请刷新文件列表后重新操作。"; break;
+        case 422: advice=@"GitHub 无法处理本次提交，可能是路径、文件内容或请求参数不符合要求。请检查目标路径及文件状态。"; break;
+        case 429: advice=@"请求过于频繁，请稍后重试。"; break;
+        default: if(status>=500)advice=@"GitHub 服务暂时异常，请稍后重试，并检查 GitHub Status。"; break;
+    }
+    NSString *message=advice.length?[NSString stringWithFormat:@"HTTP %ld：%@\n\n建议：%@",(long)status,detail,advice]:[NSString stringWithFormat:@"HTTP %ld：%@",(long)status,detail];
+    return [NSError errorWithDomain:@"AbstractPai.GitHubAPI" code:status userInfo:@{NSLocalizedDescriptionKey:message}];
+}
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body completion:(void (^)(id,NSError *))completion {
     NSString *token=[self token];
-    if (!token.length) { dispatch_async(dispatch_get_main_queue(),^{ completion(nil,[NSError errorWithDomain:@"AbstractPai" code:401 userInfo:@{NSLocalizedDescriptionKey:@"请先配置 GitHub Token。"}]); }); return; }
-    NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/%@%@",self.owner,self.repository,path]];
-    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url]; req.HTTPMethod=method;
+    if (!token.length) { dispatch_async(dispatch_get_main_queue(),^{ completion(nil,[NSError errorWithDomain:@"AbstractPai" code:401 userInfo:@{NSLocalizedDescriptionKey:@"尚未配置 GitHub Token。请先打开连接设置并保存 Fine-grained PAT。"}]); }); return; }
+    NSString *urlString=[NSString stringWithFormat:@"https://api.github.com/repos/%@/%@%@",self.owner,self.repository,path];
+    NSURL *url=[NSURL URLWithString:urlString];
+    if(!url || !url.host.length) { dispatch_async(dispatch_get_main_queue(),^{completion(nil,[NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"GitHub API 请求地址无效，请检查仓库路径。"}]);}); return; }
+    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url]; req.HTTPMethod=method; req.timeoutInterval=45.0;
     [req setValue:[NSString stringWithFormat:@"Bearer %@",token] forHTTPHeaderField:@"Authorization"];
     [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
-    if (body) { req.HTTPBody=[NSJSONSerialization dataWithJSONObject:body options:0 error:nil]; [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"]; }
+    [req setValue:@"ChouXiangPai-iOS" forHTTPHeaderField:@"User-Agent"];
+    if (body) {
+        NSError *encodeError=nil;
+        NSData *jsonData=[NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+        if(!jsonData) { dispatch_async(dispatch_get_main_queue(),^{completion(nil,encodeError?:[NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"请求数据无法编码为 JSON。"}]);}); return; }
+        req.HTTPBody=jsonData; [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
-        if (error) { dispatch_async(dispatch_get_main_queue(),^{ completion(nil,error); }); return; }
-        NSHTTPURLResponse *http=(id)response; id json=data.length?[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil]:@{};
-        if (http.statusCode<200 || http.statusCode>=300) {
-            NSString *msg=[json isKindOfClass:NSDictionary.class]?json[@"message"]:nil;
-            NSError *e=[NSError errorWithDomain:@"AbstractPai" code:http.statusCode userInfo:@{NSLocalizedDescriptionKey:msg?:[NSString stringWithFormat:@"GitHub API 请求失败（HTTP %ld）",(long)http.statusCode]}];
-            dispatch_async(dispatch_get_main_queue(),^{ completion(nil,e); }); return;
+        if (error) {
+            NSError *network=[NSError errorWithDomain:@"AbstractPai.Network" code:error.code userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"网络请求失败：%@。请检查网络连接后重试。",error.localizedDescription?:@"未知网络错误"],NSUnderlyingErrorKey:error}];
+            dispatch_async(dispatch_get_main_queue(),^{completion(nil,network);}); return;
         }
-        dispatch_async(dispatch_get_main_queue(),^{ completion(json,nil); });
+        if(![response isKindOfClass:NSHTTPURLResponse.class]) {
+            dispatch_async(dispatch_get_main_queue(),^{completion(nil,[NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"未收到有效的 GitHub HTTP 响应。"}]);}); return;
+        }
+        NSHTTPURLResponse *http=(id)response;
+        NSError *jsonError=nil;
+        id json=nil;
+        if(data.length) {
+            json=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:&jsonError];
+            if(!json && http.statusCode>=200 && http.statusCode<300) {
+                NSError *decode=[NSError errorWithDomain:@"AbstractPai.GitHubAPI" code:502 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"GitHub 返回的数据无法解析为 JSON：%@",jsonError.localizedDescription?:@"未知格式错误"]}];
+                dispatch_async(dispatch_get_main_queue(),^{completion(nil,decode);}); return;
+            }
+        }
+        if (http.statusCode<200 || http.statusCode>=300) {
+            NSError *apiError=[self apiErrorForStatus:http.statusCode payload:json headers:http.allHeaderFields?:@{}];
+            dispatch_async(dispatch_get_main_queue(),^{ completion(nil,apiError); }); return;
+        }
+        dispatch_async(dispatch_get_main_queue(),^{ completion(json?:@{},nil); });
     }] resume];
 }
 - (void)uploadNewData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError *))completion {
