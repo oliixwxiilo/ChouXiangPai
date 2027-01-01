@@ -1,10 +1,10 @@
 # 抽象派（ChouXiangPai）
 
-**抽象派** 是面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件，使用 GitHub REST API，不需要在设备上执行 Git clone。
+**抽象派** 是面向 iOS 越狱环境的桌面独立应用，用于管理 GitHub 上的 Sileo 软件源，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前源码版本为 0.6.5 开发版。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
+> 当前源码版本为 0.7.0 开发版。已改为桌面 App，并配置 Rootless / RootHide 双构建；仍需等待 CI 构建结果及目标设备实测，不应视为已验证稳定版。
 
-## 当前源码功能
+## 应用功能
 
 - GitHub Fine-grained PAT 保存于设备 Keychain，并可测试仓库连接。
 - 上传单个 DEB，可选择当前版本目录 `pool/main/` 或历史版本目录 `pool/old/插件名称/`。
@@ -32,11 +32,12 @@
 
 ## 构建
 
-需要 Theos、iOS SDK 和 ldid：
+需要 RootHide 兼容版 Theos、iOS SDK 和 ldid。CI 分别构建两种 DEB：
 
-    make package FINALPACKAGE=1
+- Rootless：`THEOS_PACKAGE_SCHEME=rootless`，架构 `iphoneos-arm64`。
+- RootHide：`THEOS_PACKAGE_SCHEME=roothide`，架构 `iphoneos-arm64e`。
 
-产物位于 `.theos/packages/`。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e，最低系统版本为 iOS 15.0（rootless 越狱环境要求 iOS 15+）。
+两种安装包均安装桌面应用 `/Applications/ChouXiangPai.app`，最低系统版本为 iOS 15.0。RootHide 构建使用 RootHide Theos 和应用 Entitlements，不需要 RootHidePatcher 转换。
 
 ## Token 权限
 
@@ -48,6 +49,8 @@
 Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给他人。
 
 ## 尚待实现 / 验证
+
+- 0.7.0 桌面 App 的 Rootless / RootHide CI 构建及目标设备安装、启动和功能回归测试。
 
 - `更新日志` 等嵌套数组结构保留在高级 JSON 编辑器中维护；保存时会保留未在常用表单中编辑的其他字段。
 - 批量上传与批量管理。
