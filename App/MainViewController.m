@@ -399,48 +399,79 @@
     for(NSUInteger i=0;i<shown;i++) [names addObject:urls[i].lastPathComponent?:@"未命名文件"];
     NSString *list=[names componentsJoinedByString:@"\n"];
     if(urls.count>shown) list=[list stringByAppendingFormat:@"\n另有 %lu 个文件",(unsigned long)(urls.count-shown)];
-    NSString *detail=[NSString stringWithFormat:@"共 %lu 个文件\n目标目录：%@\n\n%@\n\n将按顺序逐个上传。某个文件失败不会中断后续文件；已存在的同名文件会跳过，不会覆盖。",(unsigned long)urls.count,directory,list];
-    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认批量上传" message:detail preferredStyle:UIAlertControllerStyleAlert];
+    NSString *detail=[NSString stringWithFormat:@"共 %lu 个文件\n目标目录：%@\n\n%@\n\n先读取并暂存全部文件，检查目标路径后，最后只创建一个 Commit、更新一次分支。已存在的同名文件会跳过，不会覆盖。",(unsigned long)urls.count,directory,list];
+    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认批量暂存" message:detail preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"开始上传" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        NSMutableArray *results=[NSMutableArray array];
-        [self uploadBatchURLs:urls index:0 destinationDirectory:directory message:message results:results];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"开始暂存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSMutableArray *items=[NSMutableArray array];
+        NSMutableArray *failures=[NSMutableArray array];
+        [self prepareBatchURLs:urls index:0 destinationDirectory:directory items:items failures:failures message:message];
     }]];
     [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
 }
-- (void)uploadBatchURLs:(NSArray<NSURL *> *)urls index:(NSUInteger)index destinationDirectory:(NSString *)directory message:(NSString *)message results:(NSMutableArray<NSString *> *)results {
+- (void)prepareBatchURLs:(NSArray<NSURL *> *)urls index:(NSUInteger)index destinationDirectory:(NSString *)directory items:(NSMutableArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures message:(NSString *)message {
     if(index>=urls.count) {
-        NSUInteger succeeded=0;
-        for(NSString *line in results) if([line hasPrefix:@"成功："]) succeeded++;
-        NSString *details=[results componentsJoinedByString:@"\n"];
-        NSString *title=succeeded==urls.count?@"批量上传完成":(succeeded?@"批量上传已结束（部分失败）":@"批量上传失败");
-        NSString *summary=[NSString stringWithFormat:@"共 %lu 个，成功 %lu 个，失败 %lu 个。\n\n%@",(unsigned long)urls.count,(unsigned long)succeeded,(unsigned long)(urls.count-succeeded),details];
-        [self showMessage:title message:summary];
+        if(!items.count) {
+            [self showMessage:@"没有可提交的文件" message:[failures componentsJoinedByString:@"\n"]];
+            return;
+        }
+        NSMutableArray *preview=[NSMutableArray array];
+        NSUInteger shown=MIN(items.count,10);
+        for(NSUInteger i=0;i<shown;i++) {
+            NSDictionary *item=items[i];
+            [preview addObject:[NSString stringWithFormat:@"%@（%.2f MB）",item[@"name"],[item[@"data"] length]/1048576.0]];
+        }
+        if(items.count>shown) [preview addObject:[NSString stringWithFormat:@"另有 %lu 个文件",(unsigned long)(items.count-shown)]];
+        NSString *messageText=[NSString stringWithFormat:@"已读取 %lu 个文件，准备暂存到：%@\n\n%@\n\n确认后会先创建文件 Blob，再把所有成功项目合并为一次提交。",(unsigned long)items.count,directory,[preview componentsJoinedByString:@"\n"]];
+        UIAlertController *review=[UIAlertController alertControllerWithTitle:@"暂存清单" message:messageText preferredStyle:UIAlertControllerStyleAlert];
+        [review addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [review addAction:[UIAlertAction actionWithTitle:@"一次性提交" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+            [self commitBatchItems:items failures:failures totalCount:urls.count message:message];
+        }]];
+        [[self visiblePresenter] presentViewController:review animated:YES completion:nil];
         return;
     }
     NSURL *url=urls[index];
     NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"未命名文件";
     NSString *ext=url.pathExtension.lowercaseString;
     if([directory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
-        [results addObject:[NSString stringWithFormat:@"失败：%@（图片格式不支持）",name]];
-        [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
+        [failures addObject:[NSString stringWithFormat:@"失败：%@（图片格式不支持）",name]];
+        [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
         return;
     }
-    [self showBusy:[NSString stringWithFormat:@"正在处理第 %lu/%lu 个文件：%@",(unsigned long)(index+1),(unsigned long)urls.count,name]];
+    [self showBusy:[NSString stringWithFormat:@"正在读取第 %lu/%lu 个文件：%@",(unsigned long)(index+1),(unsigned long)urls.count,name]];
     [self readPickedFileAtURL:url securityScopeStarted:NO completion:^(NSData *data,NSError *readError) {
-        if(!data) {
-            [self hideBusy];
-            [results addObject:[NSString stringWithFormat:@"失败：%@（读取失败：%@）",name,readError.localizedDescription?:@"无法读取文件"]];
-            [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
-            return;
+        [self hideBusy];
+        if(!data.length) {
+            [failures addObject:[NSString stringWithFormat:@"失败：%@（读取失败：%@）",name,readError.localizedDescription?:@"无法读取文件"]];
+        } else {
+            NSString *target=[directory stringByAppendingPathComponent:name];
+            [items addObject:@{@"name":name,@"path":target,@"data":data}];
         }
-        NSString *target=[directory stringByAppendingPathComponent:name];
-        [[XPPRepoAPI shared] uploadData:data toPath:target message:message completion:^(NSError *uploadError) {
-            [self hideBusy];
-            if(uploadError) [results addObject:[NSString stringWithFormat:@"失败：%@（%@）",name,uploadError.localizedDescription?:@"上传失败"]];
-            else [results addObject:[NSString stringWithFormat:@"成功：%@",target]];
-            [self uploadBatchURLs:urls index:index+1 destinationDirectory:directory message:message results:results];
-        }];
+        [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
+    }];
+}
+- (void)commitBatchItems:(NSArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures totalCount:(NSUInteger)totalCount message:(NSString *)message {
+    [self showBusy:[NSString stringWithFormat:@"正在暂存 %lu 个文件并一次性提交…",(unsigned long)items.count]];
+    [[XPPRepoAPI shared] uploadBatchItems:items message:message completion:^(NSArray<NSDictionary *> *results,NSError *commitError) {
+        [self hideBusy];
+        NSUInteger succeeded=0;
+        NSMutableArray *lines=[failures mutableCopy];
+        for(NSDictionary *result in results) {
+            NSString *path=result[@"path"]?:@"未知路径";
+            if([result[@"success"] boolValue]) {
+                succeeded++;
+                [lines addObject:[NSString stringWithFormat:@"成功：%@",path]];
+            } else {
+                [lines addObject:[NSString stringWithFormat:@"失败：%@（%@）",path,result[@"error"]?:@"暂存失败"]];
+            }
+        }
+        if(commitError) [lines addObject:[NSString stringWithFormat:@"提交失败：%@",commitError.localizedDescription?:@"未知错误"]];
+        NSString *details=[lines componentsJoinedByString:@"\n"];
+        NSString *title=succeeded==totalCount?@"批量上传完成":(succeeded?@"批量上传已结束（部分失败）":@"批量上传失败");
+        NSString *summary=[NSString stringWithFormat:@"共 %lu 个，成功 %lu 个，失败 %lu 个。\n本批次只执行一次分支提交。\n\n%@",(unsigned long)totalCount,(unsigned long)succeeded,(unsigned long)(totalCount-succeeded),details];
+        if(!commitError && succeeded && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory];
+        [self showMessage:title message:summary];
     }];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
