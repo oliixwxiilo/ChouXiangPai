@@ -27,8 +27,10 @@ static NSString * const XPBranch = @"main";
     NSData *d=CFBridgingRelease(result); return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 - (NSString *)encodedPath:(NSString *)path {
+    NSMutableCharacterSet *allowed=[NSCharacterSet.URLPathAllowedCharacterSet mutableCopy];
+    [allowed removeCharactersInString:@"/?#"];
     NSMutableArray *parts=[NSMutableArray array];
-    for (NSString *part in [path componentsSeparatedByString:@"/"]) [parts addObject:[part stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet] ?: part];
+    for (NSString *part in [path componentsSeparatedByString:@"/"]) [parts addObject:[part stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: part];
     return [parts componentsJoinedByString:@"/"];
 }
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body completion:(void (^)(id,NSError *))completion {
@@ -82,7 +84,9 @@ static NSString * const XPBranch = @"main";
     [self uploadNewData:data toPath:path message:message completion:completion];
 }
 - (void)listDirectory:(NSString *)path completion:(void (^)(NSArray *,NSError *))completion {
-    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",[self encodedPath:path],self.branch] method:@"GET" body:nil completion:^(id result,NSError *error){
+    NSString *encoded=[self encodedPath:path];
+    NSString *endpoint=encoded.length?[NSString stringWithFormat:@"/contents/%@",encoded]:@"/contents";
+    [self requestPath:[NSString stringWithFormat:@"%@?ref=%@",endpoint,self.branch] method:@"GET" body:nil completion:^(id result,NSError *error){
         if(error){completion(nil,error);return;} completion([result isKindOfClass:NSArray.class]?result:@[],nil);
     }];
 }
