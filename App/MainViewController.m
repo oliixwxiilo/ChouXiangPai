@@ -227,8 +227,9 @@
 - (UIViewController *)visiblePresenter {
     UIViewController *base=self.activePresenter;
     if(!base || !base.viewIfLoaded.window) base=self;
-    UIViewController *top=base.navigationController.topViewController;
-    return top?:base;
+    UIViewController *top=base.navigationController.topViewController?:base;
+    while(top.presentedViewController && !top.presentedViewController.isBeingDismissed) top=top.presentedViewController;
+    return top;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -294,32 +295,39 @@
     }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
-- (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[[UTType typeWithFilenameExtension:@"deb"]] ]; }
-- (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypePNG,UTTypeJPEG,UTTypeWebP] ]; }
+- (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
+- (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO; [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
+    // Open in place instead of importing a copied file. This is important for iCloud Drive
+    // and third-party File Provider documents; the returned URL is read with security scope
+    // and NSFileCoordinator below.
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    picker.delegate=self;
+    picker.allowsMultipleSelection=NO;
+    [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *url=urls.firstObject;
+- (void)continueWithPickedDocumentURL:(NSURL *)url {
     if(!url) {
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // UIKit dismisses UIDocumentPickerViewController before invoking this delegate.
-    // Do not dismiss it a second time; start processing on the next main-queue turn.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self handlePickedDocumentURL:url];
+    NSLog(@"[ChouXiangPai] Document picker selected URL: %@ (name=%@)",url.absoluteString,url.lastPathComponent);
+    UIAlertController *picked=[UIAlertController alertControllerWithTitle:@"已选中文件" message:[NSString stringWithFormat:@"%@\n\n文件选择器已成功返回该文件。点击继续后，丑象派将通过 iCloud / 文件提供者读取文件。",url.lastPathComponent] preferredStyle:UIAlertControllerStyleAlert];
+    [picked addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [picked addAction:[UIAlertAction actionWithTitle:@"继续读取" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ [self handlePickedDocumentURL:url]; }]];
+    // Allow the document picker dismissal animation to finish before presenting our alert.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIViewController *presenter=[self visiblePresenter];
+        if(presenter.viewIfLoaded.window && !presenter.presentedViewController) [presenter presentViewController:picked animated:YES completion:nil];
+        else [self showMessage:@"文件已选中" message:[NSString stringWithFormat:@"%@ 已返回，但当前界面仍在关闭文件选择器。请稍等片刻后重试。",url.lastPathComponent]];
     });
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self continueWithPickedDocumentURL:urls.firstObject];
 }
 // Compatibility callback for older document-picker implementations.
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
-    if(!url) {
-        [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
-        return;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self handlePickedDocumentURL:url];
-    });
+    [self continueWithPickedDocumentURL:url];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     // Cancellation is expected; no upload or error alert is needed.
@@ -424,8 +432,8 @@
 }
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
-    NSArray *types=image?@[UTTypePNG,UTTypeJPEG,UTTypeWebP]:@[UTTypeItem];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO;
+    NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO]; picker.delegate=self; picker.allowsMultipleSelection=NO;
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
