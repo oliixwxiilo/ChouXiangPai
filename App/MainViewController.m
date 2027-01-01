@@ -215,31 +215,6 @@
 - (void)openAdvanced { if(self.advancedHandler)self.advancedHandler([self updatedMetadata]); }
 @end
 
-@interface XPBinaryDocument : UIDocument
-@property(nonatomic,strong) NSData *documentData;
-@property(nonatomic,strong) NSError *documentReadError;
-@end
-
-@implementation XPBinaryDocument
-- (BOOL)loadFromContents:(id)contents ofType:(NSString *)typeName error:(NSError **)outError {
-    if([contents isKindOfClass:NSData.class]) {
-        self.documentData=[(NSData *)contents copy];
-        return YES;
-    }
-    if([contents isKindOfClass:NSFileWrapper.class] && [(NSFileWrapper *)contents isRegularFile]) {
-        self.documentData=[(NSFileWrapper *)contents regularFileContents];
-        return self.documentData!=nil;
-    }
-    if(outError)*outError=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:1 userInfo:@{NSLocalizedDescriptionKey:@"UIDocument 返回了无法识别的文件内容。"}];
-    return NO;
-}
-- (BOOL)readFromURL:(NSURL *)url error:(NSError **)outError {
-    BOOL ok=[super readFromURL:url error:outError];
-    if(!ok && outError && *outError) self.documentReadError=*outError;
-    return ok;
-}
-@end
-
 @interface ChouXiangPaiHomeController : UITableViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
@@ -337,10 +312,10 @@
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // Acquire the security-scoped extension immediately inside the picker callback.
-    // UIDocument coordinates file access, but it does NOT acquire the caller's sandbox extension.
+    // Open-in-place URLs are security-scoped. Acquire access in the picker callback,
+    // then keep it alive through NSFileCoordinator's read and the temporary snapshot.
     BOOL scopedAccess=[url startAccessingSecurityScopedResource];
-    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, securityScope=%d)",url.lastPathComponent,url.isFileURL,scopedAccess);
+    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, securityScope=%d, URL=%@)",url.lastPathComponent,url.isFileURL,scopedAccess,url.absoluteString);
     [self handlePickedDocumentURL:url securityScopeStarted:scopedAccess];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -362,32 +337,39 @@ static NSString *XPFileErrorDetails(NSError *error) {
         [parts addObject:[NSString stringWithFormat:@"%@（%@，错误码 %ld）：%@",i?@"底层错误":@"系统错误",current.domain,(long)current.code,description]];
         current=current.userInfo[NSUnderlyingErrorKey];
     }
-    return [parts componentsJoinedByString:@"\n"];
+    return [parts componentsJoinedByString:@"\\n"];
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
-    // The caller starts the security scope immediately in the picker delegate.
-    // Keep it alive until UIDocument has completely finished reading and closing.
-    XPBinaryDocument *document=[[XPBinaryDocument alloc] initWithFileURL:url];
-    NSLog(@"[ChouXiangPai] UIDocument open begin: %@, fileURL=%d, securityScope=%d",url.lastPathComponent,url.isFileURL,access);
-    [document openWithCompletionHandler:^(BOOL success) {
-        if(!success) {
-            NSError *error=document.documentReadError;
-            if(!error) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"UIDocument 打开失败，documentState=%lu。",(unsigned long)document.documentState]}];
-            NSLog(@"[ChouXiangPai] UIDocument open failed: %@; %@",url.lastPathComponent,XPFileErrorDetails(error));
-            if(access) [url stopAccessingSecurityScopedResource];
-            if(completion)completion(nil,error);
-            return;
-        }
-        NSData *data=[document.documentData copy];
-        NSLog(@"[ChouXiangPai] UIDocument open success: %@, bytes=%lu",url.lastPathComponent,(unsigned long)data.length);
-        [document closeWithCompletionHandler:^(BOOL closeSuccess) {
-            NSError *error=nil;
-            if(!data) error=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:@"文件已打开，但 UIDocument 没有返回文件数据。"}];
-            if(!closeSuccess) NSLog(@"[ChouXiangPai] UIDocument close warning: %@",url.lastPathComponent);
-            if(access) [url stopAccessingSecurityScopedResource];
-            if(completion)completion(data,error);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSError *coordinationError=nil;
+        __block NSURL *snapshotURL=nil;
+        __block NSError *readError=nil;
+        NSString *safeName=url.lastPathComponent.length?url.lastPathComponent:@"selected-file";
+        NSString *snapshotName=[NSString stringWithFormat:@"%@-%@",NSUUID.UUID.UUIDString,safeName];
+        NSURL *destination=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:snapshotName]];
+        NSLog(@"[ChouXiangPai] Coordinated read begin: %@, securityScope=%d",safeName,access);
+        [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+            NSError *copyError=nil;
+            BOOL copied=[[NSFileManager defaultManager] copyItemAtURL:coordinatedURL toURL:destination error:&copyError];
+            if(copied) snapshotURL=destination;
+            else readError=copyError;
         }];
-    }];
+        if(access) [url stopAccessingSecurityScopedResource];
+        NSError *finalError=coordinationError?:readError;
+        NSData *data=nil;
+        if(snapshotURL) {
+            data=[NSData dataWithContentsOfURL:snapshotURL options:0 error:&finalError];
+            [[NSFileManager defaultManager] removeItemAtURL:snapshotURL error:nil];
+        }
+        if(!data && !finalError) {
+            finalError=[NSError errorWithDomain:@"ChouXiangPai.FileRead" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件协调完成，但未能生成可读取的临时副本。"}];
+        }
+        NSLog(@"[ChouXiangPai] Coordinated read %@: %@, bytes=%lu, error=%@",data?@"success":@"failed",safeName,(unsigned long)data.length,finalError?XPFileErrorDetails(finalError):@"none");
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if(completion) completion(data,finalError);
+        });
+    });
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
     NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
