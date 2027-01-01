@@ -5,7 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, readonly) NSString *repository;
 @property(nonatomic, copy, readonly) NSString *branch;
 + (instancetype)shared;
-- (void)saveToken:(NSString *)token;
+- (BOOL)saveToken:(NSString *)token error:(NSError * _Nullable * _Nullable)error;
 - (nullable NSString *)token;
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(nullable NSDictionary *)body completion:(void (^)(id _Nullable result, NSError * _Nullable error))completion;
 - (void)uploadData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError * _Nullable error))completion;
