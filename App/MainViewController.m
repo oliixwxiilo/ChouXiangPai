@@ -403,14 +403,20 @@ static NSString *XPFileErrorDetails(NSError *error) {
     }
     return [parts componentsJoinedByString:@"\\n"];
 }
-- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted))completion {
+- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted, NSString *trace))completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSError *coordinationError=nil;
         __block NSError *readError=nil;
         __block NSData *data=nil;
+        __block BOOL accessorEntered=NO;
+        __block NSURL *coordinatedResultURL=nil;
         BOOL scopeGranted=access;
-        if(!scopeGranted) scopeGranted=[url startAccessingSecurityScopedResource];
-        NSLog(@"[ChouXiangPai] Coordinated upload read begin: URL=%@, scopeGranted=%d",url.absoluteString,scopeGranted);
+        BOOL startAccessAttempted=NO;
+        if(!scopeGranted) {
+            startAccessAttempted=YES;
+            scopeGranted=[url startAccessingSecurityScopedResource];
+        }
+        NSLog(@"[ChouXiangPai] Coordinated upload read begin: URL=%@, scopeGranted=%d, startAccessAttempted=%d, pickerScopeAlreadyStarted=%d",url.absoluteString,scopeGranted,startAccessAttempted,access);
 
         if(!url.isFileURL) {
             readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者返回的不是本地 file URL，无法执行协调读取。",NSURLErrorKey:url}];
@@ -420,10 +426,10 @@ static NSString *XPFileErrorDetails(NSError *error) {
                                              options:NSFileCoordinatorReadingForUploading
                                                error:&coordinationError
                                           byAccessor:^(NSURL *coordinatedURL) {
+                accessorEntered=YES;
+                coordinatedResultURL=coordinatedURL;
                 NSLog(@"[ChouXiangPai] NSFileCoordinatorReadingForUploading accessor URL=%@",coordinatedURL.absoluteString);
                 NSError *innerReadError=nil;
-                // The provider's upload URL may be temporary. Read and copy its
-                // bytes before leaving the accessor block.
                 NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&innerReadError];
                 if(readData.length>0) {
                     data=[readData copy];
@@ -440,11 +446,16 @@ static NSString *XPFileErrorDetails(NSError *error) {
         }
 
         if(scopeGranted) [url stopAccessingSecurityScopedResource];
-        NSLog(@"[ChouXiangPai] Coordinated upload read %@: %@, bytes=%lu, scopeGranted=%d, coordinationError=%@, readError=%@",
-              data?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,scopeGranted,
-              coordinationError?XPFileErrorDetails(coordinationError):@"none",
-              readError?XPFileErrorDetails(readError):@"none");
-        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,scopeGranted); });
+        NSString *trace=[NSString stringWithFormat:@"安全作用域：%@\n手动授权尝试：%@\n选择器已提供授权：%@\n文件协调：%@\n协调后 URL：%@\n协调错误：%@\n实际读取错误：%@",
+            scopeGranted?@"已取得":@"未取得",
+            startAccessAttempted?@"是":@"否（选择器已传入授权）",
+            access?@"是":@"否",
+            accessorEntered?@"已进入 accessor":@"未进入 accessor",
+            coordinatedResultURL.absoluteString?:@"（无，未取得协调 URL）",
+            coordinationError?XPFileErrorDetails(coordinationError):@"无",
+            readError?XPFileErrorDetails(readError):@"无"];
+        NSLog(@"[ChouXiangPai] Coordinated upload read %@: %@, bytes=%lu, trace=%@",data?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,trace);
+        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError,scopeGranted,trace); });
     });
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
@@ -457,10 +468,10 @@ static NSString *XPFileErrorDetails(NSError *error) {
         return;
     }
     [self showBusy:@"正在从文件提供者读取文件（iCloud 文件可能需要先下载）…"];
-    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError,BOOL scopeGranted) {
+    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError,BOOL scopeGranted,NSString *trace) {
         [self hideBusy];
         if(!data) {
-            NSString *scopeText=@"由 UIDocument 自动管理（不再手动调用 startAccessing）"; NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n安全作用域：%@\nURL：%@\n\n%@",url.lastPathComponent,urlType,scopeText,url.absoluteString?:@"（无）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
+            NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n原始 URL：%@\n\n%@\n\n最终错误：%@",url.lastPathComponent,urlType,url.absoluteString?:@"（无）",trace?:@"（没有诊断信息）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
             return;
         }
         if(isReplacement) {
