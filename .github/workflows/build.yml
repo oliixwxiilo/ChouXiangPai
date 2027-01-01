@@ -35,6 +35,9 @@ jobs:
           sdks-src: 'theos/sdks'
           sdks-branch: 'master'
 
+      - name: Generate app icons
+        run: swift scripts/generate-icon.swift
+
       - name: Build package
         run: |
           set -e
