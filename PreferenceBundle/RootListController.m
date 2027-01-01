@@ -253,8 +253,8 @@
     }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
-- (void)chooseDeb:(PSSpecifier *)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTType(filenameExtension:@"deb")] ]; }
-- (void)chooseIcon:(PSSpecifier *)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTType.png,UTType.jpeg,UTType.webp] ]; }
+- (void)chooseDeb:(PSSpecifier *)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[[UTType typeWithFilenameExtension:@"deb"]] ]; }
+- (void)chooseIcon:(PSSpecifier *)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypePNG,UTTypeJPEG,UTTypeWebP] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO; [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
@@ -329,7 +329,7 @@
 }
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
-    NSArray *types=image?@[UTType.png,UTType.jpeg,UTType.webp]:@[UTType.item];
+    NSArray *types=image?@[UTType.png,UTType.jpeg,UTType.webp]:@[UTTypeItem];
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO;
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
