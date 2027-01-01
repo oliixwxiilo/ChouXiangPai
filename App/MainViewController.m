@@ -298,10 +298,11 @@
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Import a copy into the app's sandbox instead of opening the provider URL in place.
-    // This lets iCloud Drive / File Provider download and hand us an app-readable copy,
-    // avoiding security-scoped URL permission failures during later asynchronous reads.
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+    // Use the document import mode: iOS copies the selected provider document into
+    // the app sandbox, while retaining compatibility with iCloud Drive and File Providers.
+    NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
+    for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:typeIdentifiers inMode:UIDocumentPickerModeImport];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
@@ -436,7 +437,9 @@
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
     NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO]; picker.delegate=self; picker.allowsMultipleSelection=NO;
+    NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
+    for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:typeIdentifiers inMode:UIDocumentPickerModeImport]; picker.delegate=self; picker.allowsMultipleSelection=NO;
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
