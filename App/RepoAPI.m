@@ -10,7 +10,6 @@ static NSString * const XPBranch = @"main";
 @property(nonatomic, copy, readwrite) NSString *owner;
 @property(nonatomic, copy, readwrite) NSString *repository;
 @property(nonatomic, copy, readwrite) NSString *branch;
-- (void)stageBatchItems:(NSArray<NSDictionary *> *)items index:(NSUInteger)index entries:(NSMutableArray<NSDictionary *> *)entries results:(NSMutableArray<NSDictionary *> *)results seenPaths:(NSMutableSet<NSString *> *)seenPaths message:(NSString *)message completion:(void (^)(NSArray<NSDictionary *> *,NSError *))completion;
 @end
 
 @implementation XPPRepoAPI
@@ -162,71 +161,6 @@ static NSString * const XPBranch = @"main";
             }];
         }];
     }];
-}
-- (void)stageBatchItems:(NSArray<NSDictionary *> *)items index:(NSUInteger)index entries:(NSMutableArray<NSDictionary *> *)entries results:(NSMutableArray<NSDictionary *> *)results seenPaths:(NSMutableSet<NSString *> *)seenPaths message:(NSString *)message completion:(void (^)(NSArray<NSDictionary *> *,NSError *))completion {
-    if(index>=items.count) {
-        if(!entries.count) { completion(results,nil); return; }
-        [self commitTreeEntries:entries message:message retryCount:0 completion:^(NSError *commitError) {
-            if(commitError) {
-                for(NSMutableDictionary *item in results) {
-                    if([item[@"success"] boolValue]) {
-                        item[@"success"]=@NO;
-                        item[@"error"]=commitError.localizedDescription?:@"统一提交失败";
-                    }
-                }
-            }
-            completion(results,commitError);
-        }];
-        return;
-    }
-    NSDictionary *item=items[index];
-    NSString *path=[item[@"path"] isKindOfClass:NSString.class]?item[@"path"]:@"";
-    NSData *data=[item[@"data"] isKindOfClass:NSData.class]?item[@"data"]:nil;
-    if(!path.length || !data.length) {
-        [results addObject:[@{@"path":path.length?path:@"（路径无效）",@"success":@NO,@"error":@"文件路径无效或文件内容为空"} mutableCopy]];
-        [self stageBatchItems:items index:index+1 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
-        return;
-    }
-    if([seenPaths containsObject:path]) {
-        [results addObject:[@{@"path":path,@"success":@NO,@"error":@"本次选择中存在同名目标路径，重复项已跳过"} mutableCopy]];
-        [self stageBatchItems:items index:index+1 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
-        return;
-    }
-    [seenPaths addObject:path];
-    NSString *encoded=[self encodedPath:path];
-    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",encoded,self.branch] method:@"GET" body:nil completion:^(id existing,NSError *lookupError) {
-        if(!lookupError) {
-            [results addObject:[@{@"path":path,@"success":@NO,@"error":@"目标文件已存在，为避免覆盖已跳过"} mutableCopy]];
-            [self stageBatchItems:items index:index+1 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
-            return;
-        }
-        if(lookupError.code!=404) {
-            [results addObject:[@{@"path":path,@"success":@NO,@"error":lookupError.localizedDescription?:@"检查目标路径失败"} mutableCopy]];
-            [self stageBatchItems:items index:index+1 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
-            return;
-        }
-        NSString *base64=[data base64EncodedStringWithOptions:0];
-        [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":base64,@"encoding":@"base64"} completion:^(id blobResult,NSError *blobError) {
-            NSString *blobSHA=[blobResult[@"sha"] isKindOfClass:NSString.class]?blobResult[@"sha"]:nil;
-            if(blobError || !blobSHA.length) {
-                [results addObject:[@{@"path":path,@"success":@NO,@"error":blobError.localizedDescription?:@"GitHub 未返回 Blob SHA"} mutableCopy]];
-            } else {
-                [entries addObject:@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobSHA}];
-                [results addObject:[@{@"path":path,@"success":@YES} mutableCopy]];
-            }
-            [self stageBatchItems:items index:index+1 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
-        }];
-    }];
-}
-- (void)uploadBatchItems:(NSArray<NSDictionary *> *)items message:(NSString *)message completion:(void (^)(NSArray<NSDictionary *> *,NSError *))completion {
-    if(!items.count) {
-        completion(@[],[NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"没有可暂存的文件。"}]);
-        return;
-    }
-    NSMutableArray *entries=[NSMutableArray array];
-    NSMutableArray *results=[NSMutableArray array];
-    NSMutableSet *seenPaths=[NSMutableSet set];
-    [self stageBatchItems:items index:0 entries:entries results:results seenPaths:seenPaths message:message completion:completion];
 }
 - (void)uploadNewData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError *))completion {
     if(!data.length) { completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空。"}]); return; }
