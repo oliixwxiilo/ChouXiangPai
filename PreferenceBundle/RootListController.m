@@ -9,6 +9,7 @@
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
+@property(nonatomic,strong) NSString *browsePath;
 @end
 
 @implementation ChouXiangPaiPrefs
@@ -29,6 +30,16 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url=urls.firstObject; if(!url)return;
+    NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
+    if([replace isKindOfClass:NSDictionary.class] && replace[@"replacePath"]) {
+        BOOL access=[url startAccessingSecurityScopedResource]; NSData *replacement=[NSData dataWithContentsOfURL:url]; if(access)[url stopAccessingSecurityScopedResource];
+        if(!replacement){[self showMessage:@"读取失败" message:@"无法读取替换文件。"];return;}
+        NSString *path=replace[@"replacePath"]; NSString *sha=replace[@"replaceSHA"];
+        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认替换文件" message:[NSString stringWithFormat:@"原路径：%@\n新文件：%@\n大小：%.2f MB\n\n这会覆盖仓库中的现有文件。",path,url.lastPathComponent,(double)replacement.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认替换" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在替换文件…"]; [[XPPRepoAPI shared] replaceData:replacement toPath:path sha:sha message:[NSString stringWithFormat:@"替换文件：%@",path] completion:^(NSError *e){[self hideBusy]; [self showMessage:e?@"替换失败":@"替换成功" message:e.localizedDescription?:path];}];}]];
+        [self presentViewController:confirm animated:YES completion:nil]; objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); return;
+    }
     NSString *ext=url.pathExtension.lowercaseString;
     if ([self.uploadDirectory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) { [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"] ; return; }
     BOOL access=[url startAccessingSecurityScopedResource]; NSError *readError=nil; NSData *data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError]; if(access)[url stopAccessingSecurityScopedResource];
@@ -61,7 +72,56 @@
     [self showBusy:@"正在上传并提交 GitHub…"];
     [[XPPRepoAPI shared] uploadData:data toPath:path message:message completion:^(NSError *e){ [self hideBusy]; if(e){[self showMessage:@"上传失败" message:e.localizedDescription];return;} [self showMessage:@"提交成功" message:[NSString stringWithFormat:@"已提交：%@\nGitHub Actions 将自动生成 Sileo 索引并部署。可稍后查看构建状态。",path]]; }];
 }
-- (void)manageMetadata:(PSSpecifier *)specifier {
+
+- (void)browseRepository:(PSSpecifier *)specifier { [self browseDirectory:@""]; }
+- (void)browseDirectory:(NSString *)path {
+    self.browsePath=path;
+    [self showBusy:path.length?[NSString stringWithFormat:@"正在读取 %@…",path]:@"正在读取软件源根目录…"];
+    [[XPPRepoAPI shared] listDirectory:path completion:^(NSArray *items,NSError *e){
+        [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;}
+        NSMutableArray *sorted=[items mutableCopy];
+        [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){ BOOL ad=[a[@"type"] isEqual:@"dir"],bd=[b[@"type"] isEqual:@"dir"]; if(ad!=bd)return ad?NSOrderedAscending:NSOrderedDescending; return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
+        UIAlertController *sheet=[UIAlertController alertControllerWithTitle:path.length?path:@"软件源文件":@"软件源根目录" message:@"选择目录进入，选择文件查看或管理。删除操作需要二次确认。" preferredStyle:UIAlertControllerStyleActionSheet];
+        if(path.length){[sheet addAction:[UIAlertAction actionWithTitle:@"返回上一级" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){NSString *parent=[path stringByDeletingLastPathComponent]; [self browseDirectory:[parent isEqual:@"."]?@"":parent];}]];}
+        for(NSDictionary *item in sorted){
+            NSString *name=item[@"name"]?:@"未知文件"; NSString *full=item[@"path"]?:[path stringByAppendingPathComponent:name]; BOOL dir=[item[@"type"] isEqual:@"dir"];
+            NSString *label=dir?[NSString stringWithFormat:@"📁 %@",name]:[NSString stringWithFormat:@"%@ %@",[name.pathExtension.lowercaseString isEqual:@"deb"]?@"📦":([@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:name.pathExtension.lowercaseString]?@"🖼️":@"📄"),name];
+            [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ if(dir)[self browseDirectory:full]; else [self manageRepositoryFile:item]; }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+        UIPopoverPresentationController *pop=sheet.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:sheet animated:YES completion:nil];
+    }];
+}
+- (void)manageRepositoryFile:(NSDictionary *)item {
+    NSString *path=item[@"path"]?:@""; NSString *name=item[@"name"]?:path.lastPathComponent; NSString *sha=item[@"sha"];
+    NSString *ext=name.pathExtension.lowercaseString; BOOL image=[@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:name message:path preferredStyle:UIAlertControllerStyleActionSheet];
+    if(image)[a addAction:[UIAlertAction actionWithTitle:@"预览图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self previewImageAtPath:path sha:sha];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"替换文件（需确认）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self replaceRepositoryFileAtPath:path sha:sha image:image];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"删除文件（不可撤销）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self confirmDeletePath:path sha:sha];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *pop=a.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:a animated:YES completion:nil];
+}
+- (void)previewImageAtPath:(NSString *)path sha:(NSString *)sha {
+    [self showBusy:@"正在下载图片预览…"];
+    [[XPPRepoAPI shared] fetchFileData:path completion:^(NSData *data,NSString *freshSHA,NSError *e){[self hideBusy]; if(e){[self showMessage:@"预览失败" message:e.localizedDescription];return;} UIImage *image=[UIImage imageWithData:data]; if(!image){[self showMessage:@"预览失败" message:@"文件不是可识别的图片。"];return;}
+        UIViewController *vc=[UIViewController new]; vc.title=path.lastPathComponent; vc.view.backgroundColor=UIColor.systemBackgroundColor; UIImageView *iv=[[UIImageView alloc] initWithImage:image]; iv.translatesAutoresizingMaskIntoConstraints=NO; iv.contentMode=UIViewContentModeScaleAspectFit; [vc.view addSubview:iv]; [NSLayoutConstraint activateConstraints:@[[iv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[iv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[iv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[iv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; [self.navigationController pushViewController:vc animated:YES];
+    }];
+}
+- (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
+    self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
+    NSArray *types=image?@[UTType.png,UTType.jpeg,UTType.webp]:@[UTType.item];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO;
+    objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过抽象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在删除文件…"]; [[XPPRepoAPI shared] deleteFile:path sha:sha message:[NSString stringWithFormat:@"删除文件：%@",path] completion:^(NSError *e){[self hideBusy]; [self showMessage:e?@"删除失败":@"删除成功" message:e.localizedDescription?:path];}];}]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+\n- (void)manageMetadata:(PSSpecifier *)specifier {
     [self showBusy:@"正在读取 metadata/packages…"];
     [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} NSMutableArray *json=[NSMutableArray array]; for(NSDictionary *item in items) if([item[@"type"] isEqual:@"file"] && [item[@"name"] hasSuffix:@".json"]) [json addObject:item];
         UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Metadata 信息维护" message:@"选择 JSON 文件编辑，或新建资料。" preferredStyle:UIAlertControllerStyleActionSheet];
