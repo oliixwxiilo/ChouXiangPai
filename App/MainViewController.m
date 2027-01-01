@@ -298,10 +298,10 @@
 - (void)chooseDeb:(id)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTTypeItem] ]; }
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Open in place instead of importing a copied file. This is important for iCloud Drive
-    // and third-party File Provider documents; the returned URL is read with security scope
-    // and NSFileCoordinator below.
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    // Import a copy into the app's sandbox instead of opening the provider URL in place.
+    // This lets iCloud Drive / File Provider download and hand us an app-readable copy,
+    // avoiding security-scoped URL permission failures during later asynchronous reads.
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
