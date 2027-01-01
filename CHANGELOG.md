@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.8.0
+
+- 多文件 DEB 上传改为在 App 内打开 GitHub 官方网页；单个 DEB 仍使用丑象派 GitHub API 上传。
+- 多张图标改为 GitHub 网页上传，单张图标继续使用 API 上传。
+- 网页上传页面改用系统 Safari View Controller，避免旧版 WKWebView 页面空白及登录会话说明不一致。
+- 增加将当前版本目录中的 DEB 移动到 `pool/old/` 的操作；使用 Git Trees API 保留原文件内容并一次提交完成。
+- 修正 GitHub 分支并发更新时的 fast-forward 冲突重试。
+- 保留通过系统「文件」App 分享菜单向丑象派传入文件的方式；iCloud 文件读取失败时提供明确操作提示。
+- 清理已不再使用的 App 内批量暂存上传代码，避免与当前网页多文件上传方案混淆。
+- Rootless 与 RootHide 双架构构建及 DEB 包结构检查通过；实机功能仍需持续回归验证。
+
+
+
 ## 0.7.6
 
 - 将外部文件读取改为 NSFileCoordinator 协调读取，并在协调期间复制到应用临时目录；保持本地文件的上传确认与提交流程不变。
