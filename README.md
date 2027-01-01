@@ -8,6 +8,7 @@
 
 - GitHub Fine-grained PAT 保存于设备 Keychain，并可测试仓库连接。
 - 上传单个 DEB：由丑象派通过 GitHub API 上传，可选择当前版本目录 `pool/main/` 或历史版本目录 `pool/old/插件名称/`。
+- 归档当前版本中的旧 DEB：文件浏览器提供「移动到历史版本」，直接移动到 `pool/old/` 根目录，不需要输入插件目录名。
 - 上传多个 DEB：在丑象派内部打开 GitHub 官方网页，由 GitHub 网页选择并提交多个文件；支持 `pool/main/` 和 `pool/old/插件名称/`。
 - 上传多个图标：使用 GitHub 网页上传；单张图标仍由丑象派 API 上传。
 - 将 `pool/main/` 中的旧版 DEB 移动到 `pool/old/`，通过 Git Trees API 一次提交完成，不重新上传二进制；同名目标文件不会覆盖。
