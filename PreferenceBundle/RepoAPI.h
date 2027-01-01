@@ -11,6 +11,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)uploadData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError * _Nullable error))completion;
 - (void)listDirectory:(NSString *)path completion:(void (^)(NSArray<NSDictionary *> * _Nullable items, NSError * _Nullable error))completion;
 - (void)fetchTextFile:(NSString *)path completion:(void (^)(NSString * _Nullable content, NSString * _Nullable sha, NSError * _Nullable error))completion;
+- (void)deleteFile:(NSString *)path sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError * _Nullable error))completion;
+- (void)replaceData:(NSData *)data toPath:(NSString *)path sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError * _Nullable error))completion;
+- (void)fetchFileData:(NSString *)path completion:(void (^)(NSData * _Nullable data, NSString * _Nullable sha, NSError * _Nullable error))completion;
 - (void)saveText:(NSString *)text toPath:(NSString *)path sha:(nullable NSString *)sha message:(NSString *)message completion:(void (^)(NSError * _Nullable error))completion;
 - (void)latestWorkflowStatus:(void (^)(NSDictionary * _Nullable run, NSError * _Nullable error))completion;
 @end
