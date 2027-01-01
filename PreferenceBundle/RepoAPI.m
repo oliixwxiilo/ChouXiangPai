@@ -139,7 +139,7 @@ static NSString * const XPBranch = @"main";
 - (void)uploadData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError *))completion {
     [self uploadNewData:data toPath:path message:message completion:completion];
 }
-- (void)listDirectory:(NSString *)path completion:(void (^)(NSArray *,NSError *))completion {
+- (void)listDirectory:(NSString *)path completion:(void (^)(NSArray<NSDictionary *> * _Nullable items, NSError * _Nullable error))completion {
     NSString *encoded=[self encodedPath:path];
     NSString *endpoint=encoded.length?[NSString stringWithFormat:@"/contents/%@",encoded]:@"/contents";
     [self requestPath:[NSString stringWithFormat:@"%@?ref=%@",endpoint,self.branch] method:@"GET" body:nil completion:^(id result,NSError *error){
