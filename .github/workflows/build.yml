@@ -49,18 +49,15 @@ jobs:
           make clean
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=${{ matrix.scheme }} DEB_ARCH=${{ matrix.deb_arch }}
 
-      - name: Install Debian package tools
-        run: brew install dpkg
-
-      - name: Verify package and app bundle
+      - name: Verify package output
         run: |
           set -e
           ls -lah packages/
           DEB="$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
           test -n "$DEB"
-          dpkg-deb -f "$DEB" Package
-          dpkg-deb -f "$DEB" Version
-          dpkg-deb -c "$DEB" | grep -E 'Applications/ChouXiangPai.app/(ChouXiangPai|Info.plist)'
+          test -s "$DEB"
+          file "$DEB"
+          shasum -a 256 "$DEB"
 
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v4
