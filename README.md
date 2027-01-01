@@ -1,49 +1,50 @@
 # 抽象派（ChouXiangPai）
 
-**抽象派** 是一个面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件。它通过 GitHub REST API 管理软件源文件，不依赖在设备上执行 Git clone。
+**抽象派** 是面向 iOS 越狱环境的 Sileo 软件源管理 PreferenceLoader 插件，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前仓库为早期开发版本。源码尚未完成 Theos 编译与目标设备实测，请勿将其视为可直接安装的稳定版。
+> 当前为 0.1.0 早期开发源码。尚未完成 Theos 编译和目标设备实测，不是已验证可安装的稳定版。
 
-## 目标功能
+## 当前源码包含
 
-- 使用 GitHub Fine-grained Personal Access Token 访问指定软件源；Token 存储在 iOS Keychain。
-- 上传单个 DEB 到 pool/main/，并支持选择归档目录 pool/old/。
-- 上传和维护软件包图标（assets/icons/）。
-- 浏览、创建和编辑 metadata/packages/ 中的软件包 JSON，提供高级 JSON 编辑以保留扩展字段。
-- 查询 GitHub Actions 最近运行状态；由软件源仓库已有工作流负责生成 Packages 索引和部署。
+- GitHub Fine-grained PAT 的 Keychain 保存与读取。
+- 向默认软件源仓库上传单个文件：DEB 默认目录 pool/main/，图标默认目录 assets/icons/。
+- 浏览 metadata/packages/ 下的 JSON 文件列表。
+- 查询最近一次 GitHub Actions 运行摘要。
+- 使用 Git Database API 创建二进制 Blob、Tree、Commit 并更新 main 分支。
 
-## 关联软件源
+## 默认关联软件源
 
-默认目标仓库：oliixwxiilo/oliixwxiilo.github.io，分支 main。
+oliixwxiilo/oliixwxiilo.github.io，分支 main。
 
-插件不会自行覆盖 Packages、Packages.gz、Packages.xz、Release 或详情页生成物，而是将变更提交到软件源仓库，让现有 Actions 工作流处理。
+本插件只提交源文件，不生成或覆盖 Packages 索引、Release 或详情页；这些工作继续由软件源仓库已有的 Actions 负责。
 
-## 构建环境
+## 构建
 
 需要 Theos、iOS SDK 和 ldid：
 
     make package FINALPACKAGE=1
 
-产物位于 .theos/packages/。当前 Makefile 默认使用 rootless 打包方案，并包含 arm64 / arm64e 架构。
+产物位于 .theos/packages/。当前 Makefile 配置 rootless，目标架构为 arm64 和 arm64e。
 
-## GitHub Token 权限
+## Token 权限
 
-建议创建仅授权目标软件源仓库的 Fine-grained PAT：
+建议使用仅授权上述软件源仓库的 Fine-grained PAT：
 
 - Contents: Read and write
 - Actions: Read-only
 
-不要将 Token 写入源码、提交到仓库或分享给他人。
+Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给他人。
 
-## 当前已知限制
+## 尚待实现 / 验证
 
-- 目前上传流程按文件逐个提交，批量原子提交尚未实现。
-- 文件覆盖、删除前的冲突确认及更完整的历史版本管理仍需完善。
-- Metadata 的更新日志、旧版本下载等扩展字段可通过高级 JSON 编辑维护。
-- Actions 页面目前读取最近一次运行摘要，尚未提供完整步骤日志。
-- GitHub Git Database API 对单个 blob 有大小限制；超大 DEB 需要后续评估 Git LFS 或 Release 资产方案。
-- 必须在目标越狱环境中完成编译、安装和实机验证后，才能发布可安装版本。
+- Metadata JSON 的创建、字段编辑和高级 JSON 编辑器。
+- 旧版本移动、文件删除、覆盖前冲突检查及批量上传。
+- 图片预览、替换和删除。
+- Actions 详细日志与部署结果检查。
+- 对超大 DEB 增加 Git LFS 或 Release 资产方案。
+- 在实际越狱设备上验证 rootless / RootHide 兼容性、文件访问权限和 GitHub API 上传流程。
+- Theos 编译、安装与实机回归测试。
 
 ## 许可证
 
-本项目采用 MIT License，详见 LICENSE。
+MIT License，见 LICENSE。
