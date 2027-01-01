@@ -4,34 +4,6 @@
 #import "RepoAPI.h"
 #import <objc/runtime.h>
 
-@interface XPExternalDataDocument : UIDocument
-@property(nonatomic,strong) NSData *loadedData;
-@property(nonatomic,strong) NSError *readError;
-@end
-
-@implementation XPExternalDataDocument
-- (BOOL)readFromURL:(NSURL *)url error:(NSError **)outError {
-    BOOL success=[super readFromURL:url error:outError];
-    if(!success && outError && *outError) self.readError=*outError;
-    return success;
-}
-- (BOOL)loadFromContents:(id)contents ofType:(NSString *)typeName error:(NSError **)outError {
-    if([contents isKindOfClass:NSData.class]) {
-        self.loadedData=[contents copy];
-        return YES;
-    }
-    if([contents isKindOfClass:NSFileWrapper.class]) {
-        NSData *data=[(NSFileWrapper *)contents regularFileContents];
-        if(data) {
-            self.loadedData=[data copy];
-            return YES;
-        }
-    }
-    if(outError) *outError=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"UIDocument 已打开文件，但没有取得可用的文件数据。"}];
-    return NO;
-}
-@end
-
 @interface XPRepoBrowserController : UITableViewController
 - (instancetype)initWithPath:(NSString *)path;
 @property(nonatomic,copy) NSString *directoryPath;
@@ -430,7 +402,7 @@
         dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,error); });
     };
     // File Provider / iCloud coordination can occasionally never call its accessor.
-    // Bound the wait so batch uploads can report the failed item and continue.
+    // Bound the wait so the UI can report a timeout instead of remaining stuck.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         NSError *timeout=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:NSURLErrorTimedOut userInfo:@{NSLocalizedDescriptionKey:@"读取文件超时（35 秒）。请确认文件已下载到本机，或通过系统「文件」App 的共享菜单发送到丑象派，然后重试。"}];
         finish(nil,timeout);
