@@ -1,0 +1,6 @@
+.theos/
+*.deb
+*.dSYM/
+DerivedData/
+.DS_Store
+*.xcuserstate
