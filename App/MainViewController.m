@@ -314,31 +314,61 @@
         [self handlePickedDocumentURL:url];
     }];
 }
+- (void)readPickedFileAtURL:(NSURL *)url completion:(void (^)(NSData *data, NSError *error))completion {
+    // iCloud Drive / File Provider URLs are security-scoped and may need to download
+    // their contents before they can be read. Coordinate access off the main thread.
+    BOOL access=[url startAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSError *coordinationError=nil;
+        __block NSData *fileData=nil;
+        __block NSError *readError=nil;
+        [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+            fileData=[NSData dataWithContentsOfURL:coordinatedURL options:NSDataReadingMappedIfSafe error:&readError];
+        }];
+        if(access)[url stopAccessingSecurityScopedResource];
+        NSError *finalError=readError?:coordinationError;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if(completion)completion(fileData,finalError);
+        });
+    });
+}
 - (void)handlePickedDocumentURL:(NSURL *)url {
     NSDictionary *replace=objc_getAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:));
-    if([replace isKindOfClass:NSDictionary.class] && replace[@"replacePath"]) {
-        BOOL access=[url startAccessingSecurityScopedResource]; NSData *replacement=[NSData dataWithContentsOfURL:url]; if(access)[url stopAccessingSecurityScopedResource];
-        if(!replacement){[self showMessage:@"读取失败" message:@"无法读取替换文件。"];return;}
-        NSString *path=replace[@"replacePath"]; NSString *sha=replace[@"replaceSHA"];
-        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认替换文件" message:[NSString stringWithFormat:@"原路径：%@\n新文件：%@\n大小：%.2f MB\n\n这会覆盖仓库中的现有文件。",path,url.lastPathComponent,(double)replacement.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"确认替换" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在替换文件…"]; [[XPPRepoAPI shared] replaceData:replacement toPath:path sha:sha message:[NSString stringWithFormat:@"替换文件：%@",path] completion:^(NSError *e){[self hideBusy]; if(!e && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory]; [self showMessage:e?@"替换失败":@"替换成功" message:e.localizedDescription?:path];}];}]];
-        [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil]; objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); return;
-    }
+    BOOL isReplacement=[replace isKindOfClass:NSDictionary.class] && replace[@"replacePath"];
     NSString *ext=url.pathExtension.lowercaseString;
-    if ([self.uploadDirectory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) { [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"] ; return; }
-    BOOL access=[url startAccessingSecurityScopedResource]; NSError *readError=nil; NSData *data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError]; if(access)[url stopAccessingSecurityScopedResource];
-    if(!data){[self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取文件。"] ;return;}
-    NSString *name=url.lastPathComponent;
-    if ([self.uploadDirectory isEqual:@"pool/main"]) {
-        UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"选择 DEB 目录" message:[NSString stringWithFormat:@"%@ · %.2f MB\n默认发布目录为 pool/main。",name,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleActionSheet];
-        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self confirmAndUploadData:data path:[@"pool/main" stringByAppendingPathComponent:name] message:@"发布软件包：上传 DEB"]; }]];
-        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self askOldPackageFolderForName:name data:data]; }]];
-        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        UIPopoverPresentationController *pop=choice.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
-    } else {
-        [self confirmAndUploadData:data path:[self.uploadDirectory stringByAppendingPathComponent:name] message:@"更新软件源图标"];
+    if(!isReplacement && [self.uploadDirectory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
+        [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"];
+        return;
     }
+    [self showBusy:@"正在从文件提供者读取文件（iCloud 文件可能需要先下载）…"];
+    [self readPickedFileAtURL:url completion:^(NSData *data,NSError *readError) {
+        [self hideBusy];
+        if(!data) {
+            [self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取文件。请确认 iCloud 文件已下载完成后重试。"];
+            return;
+        }
+        if(isReplacement) {
+            NSString *path=replace[@"replacePath"];
+            NSString *sha=replace[@"replaceSHA"];
+            UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认替换文件" message:[NSString stringWithFormat:@"原路径：%@\n新文件：%@\n大小：%.2f MB\n\n这会覆盖仓库中的现有文件。",path,url.lastPathComponent,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"确认替换" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在替换文件…"]; [[XPPRepoAPI shared] replaceData:data toPath:path sha:sha message:[NSString stringWithFormat:@"替换文件：%@",path] completion:^(NSError *e){[self hideBusy]; if(!e && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory]; [self showMessage:e?@"替换失败":@"替换成功" message:e.localizedDescription?:path];}];}]];
+            [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
+            objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        NSString *name=url.lastPathComponent;
+        if ([self.uploadDirectory isEqual:@"pool/main"]) {
+            UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"选择 DEB 目录" message:[NSString stringWithFormat:@"%@ · %.2f MB\n默认发布目录为 pool/main。",name,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleActionSheet];
+            [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self confirmAndUploadData:data path:[@"pool/main" stringByAppendingPathComponent:name] message:@"发布软件包：上传 DEB"]; }]];
+            [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self askOldPackageFolderForName:name data:data]; }]];
+            [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            UIPopoverPresentationController *pop=choice.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
+        } else {
+            [self confirmAndUploadData:data path:[self.uploadDirectory stringByAppendingPathComponent:name] message:@"更新软件源图标"];
+        }
+    }];
 }
 - (void)askOldPackageFolderForName:(NSString *)name data:(NSData *)data {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称目录，例如 PanoramicView。" preferredStyle:UIAlertControllerStyleAlert];
