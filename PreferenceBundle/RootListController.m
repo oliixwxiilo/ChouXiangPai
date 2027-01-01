@@ -99,7 +99,8 @@
 @interface XPMetadataListController : UITableViewController
 @property(nonatomic,strong) NSArray<NSDictionary *> *entries;
 @property(nonatomic,copy) void (^selectedHandler)(NSString *path);
-@property(nonatomic,copy) void (^createHandler)(void);\n- (void)reloadMetadata;
+@property(nonatomic,copy) void (^createHandler)(void);
+- (void)reloadMetadata;
 @end
 
 @implementation XPMetadataListController
@@ -171,7 +172,8 @@
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
-@property(nonatomic,strong) NSString *browsePath;\n@property(nonatomic,weak) UIViewController *activePresenter;
+@property(nonatomic,strong) NSString *browsePath;
+@property(nonatomic,weak) UIViewController *activePresenter;
 @end
 
 @implementation ChouXiangPaiPrefs
