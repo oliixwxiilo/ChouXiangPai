@@ -193,6 +193,55 @@ static NSString * const XPBranch = @"main";
     NSDictionary *body=@{@"message":message,@"sha":sha,@"branch":self.branch};
     [self requestPath:[NSString stringWithFormat:@"/contents/%@",[self encodedPath:path]] method:@"DELETE" body:body completion:^(id result,NSError *e){completion(e);}];
 }
+- (void)moveFile:(NSString *)path toPath:(NSString *)destinationPath sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError *))completion {
+    if(!path.length || !destinationPath.length || !sha.length || [path isEqualToString:destinationPath]) {
+        completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"移动路径无效或缺少文件 SHA，已取消操作。"}]);
+        return;
+    }
+    NSString *sourceEncoded=[self encodedPath:path];
+    NSString *destinationEncoded=[self encodedPath:destinationPath];
+    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",sourceEncoded,self.branch] method:@"GET" body:nil completion:^(id source,NSError *sourceError) {
+        if(sourceError) { completion(sourceError); return; }
+        NSString *currentSHA=[source isKindOfClass:NSDictionary.class]?source[@"sha"]:nil;
+        if(![currentSHA isKindOfClass:NSString.class] || ![currentSHA isEqualToString:sha]) {
+            completion([NSError errorWithDomain:@"AbstractPai" code:409 userInfo:@{NSLocalizedDescriptionKey:@"源文件已发生变化，请刷新目录后重新移动。"}]);
+            return;
+        }
+        [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",destinationEncoded,self.branch] method:@"GET" body:nil completion:^(id existing,NSError *destinationError) {
+            if(!destinationError) {
+                completion([NSError errorWithDomain:@"AbstractPai" code:409 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"目标位置已存在：%@。为避免覆盖，移动已取消。",destinationPath]}]);
+                return;
+            }
+            if(destinationError.code!=404) { completion(destinationError); return; }
+            [self requestPath:[NSString stringWithFormat:@"/git/ref/heads/%@",self.branch] method:@"GET" body:nil completion:^(id ref,NSError *refError) {
+                if(refError) { completion(refError); return; }
+                NSString *head=ref[@"object"][@"sha"];
+                [self requestPath:[NSString stringWithFormat:@"/git/commits/%@",head] method:@"GET" body:nil completion:^(id commit,NSError *commitError) {
+                    if(commitError) { completion(commitError); return; }
+                    NSString *baseTree=commit[@"tree"][@"sha"];
+                    if(!baseTree.length) {
+                        completion([NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"无法取得当前分支的 Git 树。"}]);
+                        return;
+                    }
+                    NSArray *entries=@[
+                        @{@ "path":path,@ "sha":NSNull.null},
+                        @{@ "path":destinationPath,@ "mode":@"100644",@ "type":@"blob",@ "sha":currentSHA}
+                    ];
+                    [self requestPath:@"/git/trees" method:@"POST" body:@{@ "base_tree":baseTree,@ "tree":entries} completion:^(id tree,NSError *treeError) {
+                        if(treeError) { completion(treeError); return; }
+                        NSString *treeSHA=tree[@"sha"];
+                        [self requestPath:@"/git/commits" method:@"POST" body:@{@ "message":message,@ "tree":treeSHA,@ "parents":@[head]} completion:^(id newCommit,NSError *newCommitError) {
+                            if(newCommitError) { completion(newCommitError); return; }
+                            [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@ "sha":newCommit[@"sha"],@ "force":@NO} completion:^(id updated,NSError *updateError) {
+                                completion(updateError);
+                            }];
+                        }];
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
 - (void)replaceData:(NSData *)data toPath:(NSString *)path sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError *))completion {
     if(!data.length || !sha.length){completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空或缺少原文件 SHA。"}]);return;}
     NSDictionary *body=@{@"message":message,@"content":[data base64EncodedStringWithOptions:0],@"sha":sha,@"branch":self.branch};
