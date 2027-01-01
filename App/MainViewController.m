@@ -351,10 +351,29 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if(urls.count>1) {
+        // Acquire every security-scoped URL while still inside the picker callback.
+        NSMutableDictionary *scopes=[NSMutableDictionary dictionary];
+        for(NSURL *url in urls) scopes[url.absoluteString?:url.path]=@([url startAccessingSecurityScopedResource]);
+        objc_setAssociatedObject(self,@selector(handlePickedDocumentURLs:),scopes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self handlePickedDocumentURLs:urls];
         return;
     }
     [self continueWithPickedDocumentURL:urls.firstObject];
+}
+- (BOOL)takeBatchSecurityScopeForURL:(NSURL *)url {
+    NSMutableDictionary *scopes=objc_getAssociatedObject(self,@selector(handlePickedDocumentURLs:));
+    NSString *key=url.absoluteString?:url.path;
+    BOOL started=[scopes[key] boolValue];
+    if(started) scopes[key]=@NO;
+    return started;
+}
+- (void)finishBatchSecurityScopesForURLs:(NSArray<NSURL *> *)urls {
+    NSMutableDictionary *scopes=objc_getAssociatedObject(self,@selector(handlePickedDocumentURLs:));
+    for(NSURL *url in urls) {
+        NSString *key=url.absoluteString?:url.path;
+        if([scopes[key] boolValue]) [url stopAccessingSecurityScopedResource];
+    }
+    objc_setAssociatedObject(self,@selector(handlePickedDocumentURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
     [self continueWithPickedDocumentURL:url];
@@ -369,7 +388,7 @@
         [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             [self promptBatchOldDirectoryForURLs:urls];
         }]];
-        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){ [self finishBatchSecurityScopesForURLs:urls]; }]];
         UIPopoverPresentationController *pop=choice.popoverPresentationController;
         pop.sourceView=self.view;
         pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
@@ -401,7 +420,7 @@
     if(urls.count>shown) list=[list stringByAppendingFormat:@"\n另有 %lu 个文件",(unsigned long)(urls.count-shown)];
     NSString *detail=[NSString stringWithFormat:@"共 %lu 个文件\n目标目录：%@\n\n%@\n\n先读取并暂存全部文件，检查目标路径后，最后只创建一个 Commit、更新一次分支。已存在的同名文件会跳过，不会覆盖。",(unsigned long)urls.count,directory,list];
     UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认批量暂存" message:detail preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){ [self finishBatchSecurityScopesForURLs:urls]; }]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"开始暂存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
         NSMutableArray *items=[NSMutableArray array];
         NSMutableArray *failures=[NSMutableArray array];
@@ -411,6 +430,7 @@
 }
 - (void)prepareBatchURLs:(NSArray<NSURL *> *)urls index:(NSUInteger)index destinationDirectory:(NSString *)directory items:(NSMutableArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures message:(NSString *)message {
     if(index>=urls.count) {
+        [self finishBatchSecurityScopesForURLs:urls];
         if(!items.count) {
             [self showMessage:@"没有可提交的文件" message:[failures componentsJoinedByString:@"\n"]];
             return;
@@ -422,12 +442,15 @@
     NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"未命名文件";
     NSString *ext=url.pathExtension.lowercaseString;
     if([directory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
+        BOOL skippedScope=[self takeBatchSecurityScopeForURL:url];
+        if(skippedScope) [url stopAccessingSecurityScopedResource];
         [failures addObject:[NSString stringWithFormat:@"失败：%@（图片格式不支持）",name]];
         [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
         return;
     }
     [self showBusy:[NSString stringWithFormat:@"正在读取第 %lu/%lu 个文件：%@",(unsigned long)(index+1),(unsigned long)urls.count,name]];
-    [self readPickedFileAtURL:url securityScopeStarted:NO completion:^(NSData *data,NSError *readError) {
+    BOOL scopeStarted=[self takeBatchSecurityScopeForURL:url];
+    [self readPickedFileAtURL:url securityScopeStarted:scopeStarted completion:^(NSData *data,NSError *readError) {
         [self hideBusy];
         if(!data.length) {
             [failures addObject:[NSString stringWithFormat:@"失败：%@（读取失败：%@）",name,readError.localizedDescription?:@"无法读取文件"]];
