@@ -258,7 +258,7 @@ static NSString * const XPBranch = @"main";
     }];
 }
 - (void)latestWorkflowStatus:(void (^)(NSDictionary *,NSError *))completion {
-    [self requestPath:[NSString stringWithFormat:@"/actions/runs?per_page=1&branch=%@",self.branch] method:@"GET" body:nil completion:^(id r,NSError *e){
+    [self requestPath:[NSString stringWithFormat:@"/actions/workflows/pages.yml/runs?per_page=1&branch=%@",self.branch] method:@"GET" body:nil completion:^(id r,NSError *e){
         if(e){completion(nil,e);return;} NSArray *runs=r[@"workflow_runs"]; completion(runs.count?runs.firstObject:nil,nil);
     }];
 }
