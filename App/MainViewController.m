@@ -279,13 +279,17 @@
     [a addAction:[UIAlertAction actionWithTitle:@"保存并测试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
         NSString *t=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
         if(!t.length){[self showMessage:@"Token 未填写" message:@"为避免误删已保存的 Token，本次没有修改连接设置。"];return;}
-        [[XPPRepoAPI shared] saveToken:t];
-        [[XPPRepoAPI shared] requestPath:@"/contents/README.md?ref=main" method:@"GET" body:nil completion:^(id result,NSError *e){ [self showMessage:e?@"连接失败":@"连接成功" message:e.localizedDescription?:@"已成功读取软件源 README.md。Token 已保存；请按提示检查权限。"]; }];
+        NSError *saveError=nil;
+        if(![[XPPRepoAPI shared] saveToken:t error:&saveError]) {
+            [self showMessage:@"Token 保存失败" message:saveError.localizedDescription?:@"无法写入 iPhone Keychain。"];
+            return;
+        }
+        [[XPPRepoAPI shared] requestPath:@"/contents/README.md?ref=main" method:@"GET" body:nil completion:^(id result,NSError *e){ [self showMessage:e?@"连接失败":@"连接成功" message:e.localizedDescription?:@"已成功读取软件源 README.md。Token 已保存并通过 Keychain 读回验证。"]; }];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"清除已保存 Token" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
         UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认清除 Token？" message:@"清除后，上传、文件管理和 Actions 查询都需要重新配置 Token。" preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"确认清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){[[XPPRepoAPI shared] saveToken:@""];[self showMessage:@"已清除 Token" message:@"GitHub 连接凭据已从设备 Keychain 清除。"]; }]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){[[XPPRepoAPI shared] saveToken:@"" error:nil];[self showMessage:@"已清除 Token" message:@"GitHub 连接凭据已从设备 Keychain 清除。"]; }]];
         [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
     }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
