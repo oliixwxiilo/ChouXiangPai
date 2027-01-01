@@ -400,10 +400,11 @@
 - (void)promptBatchOldDirectoryForURLs:(NSArray<NSURL *> *)urls {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称目录，所选文件会依次上传到 pool/old/插件名称/。" preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"插件名称"; }];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){ [self finishBatchSecurityScopesForURLs:urls]; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
         NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqualToString:@"."]) {
+            [self finishBatchSecurityScopesForURLs:urls];
             [self showMessage:@"目录名称无效" message:@"请输入不含斜杠或路径符号的插件目录名称。"];
             return;
         }
