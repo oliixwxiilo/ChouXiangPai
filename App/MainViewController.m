@@ -312,18 +312,12 @@
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // Acquire the security-scoped access while still inside the document-picker callback.
-    // Waiting until the user taps "Continue" can be too late for iCloud/File Provider URLs.
+    // Start the provider security scope immediately in the picker callback, then
+    // read and upload automatically. No extra confirmation step is needed.
     BOOL securityScopeStarted=[url startAccessingSecurityScopedResource];
-    NSLog(@"[ChouXiangPai] Document picker selected URL: %@ (name=%@), securityScope=%d",url.absoluteString,url.lastPathComponent,securityScopeStarted);
-    UIAlertController *picked=[UIAlertController alertControllerWithTitle:@"已选中文件" message:[NSString stringWithFormat:@"%@\n\n文件选择器已成功返回该文件。点击继续后，丑象派将通过 iCloud / 文件提供者读取文件。",url.lastPathComponent] preferredStyle:UIAlertControllerStyleAlert];
-    [picked addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){ if(securityScopeStarted)[url stopAccessingSecurityScopedResource]; }]];
-    [picked addAction:[UIAlertAction actionWithTitle:@"继续读取" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ [self handlePickedDocumentURL:url securityScopeStarted:securityScopeStarted]; }]];
-    // Allow the document picker dismissal animation to finish before presenting our alert.
+    NSLog(@"[ChouXiangPai] Picked document: %@ (securityScope=%d)",url.lastPathComponent,securityScopeStarted);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        UIViewController *presenter=[self visiblePresenter];
-        if(presenter.viewIfLoaded.window && !presenter.presentedViewController) [presenter presentViewController:picked animated:YES completion:nil];
-        else [self showMessage:@"文件已选中" message:[NSString stringWithFormat:@"%@ 已返回，但当前界面仍在关闭文件选择器。请稍等片刻后重试。",url.lastPathComponent]];
+        [self handlePickedDocumentURL:url securityScopeStarted:securityScopeStarted];
     });
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -337,16 +331,23 @@
     // Cancellation is expected; no upload or error alert is needed.
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
-    // The security scope was acquired in the document-picker callback and remains
-    // active while the user confirms the selected file. Keep it through coordinated reading.
+    // Keep the security scope active for the complete, non-mapped read. A mapped
+    // NSData may access the provider file lazily after the scope has been released.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
         NSError *coordinationError=nil;
         __block NSData *fileData=nil;
         __block NSError *readError=nil;
         [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
-            fileData=[NSData dataWithContentsOfURL:coordinatedURL options:NSDataReadingMappedIfSafe error:&readError];
+            fileData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&readError];
         }];
+        if(!fileData && coordinationError) {
+            // Some File Provider implementations reject coordinated reads for
+            // open-in-place URLs; try a normal eager read before releasing scope.
+            NSError *fallbackError=nil;
+            fileData=[NSData dataWithContentsOfURL:url options:0 error:&fallbackError];
+            if(!fileData) readError=fallbackError?:coordinationError;
+        }
         if(access)[url stopAccessingSecurityScopedResource];
         NSError *finalError=readError?:coordinationError;
         dispatch_async(dispatch_get_main_queue(), ^{
