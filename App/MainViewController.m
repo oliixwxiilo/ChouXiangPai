@@ -249,6 +249,8 @@
 @property(nonatomic,strong) NSString *selectedMetadataSHA;
 @property(nonatomic,strong) NSString *browsePath;
 @property(nonatomic,weak) UIViewController *activePresenter;
+@property(nonatomic,weak) UIDocumentPickerViewController *activeDocumentPicker;
+@property(nonatomic,assign) BOOL documentPickerCallbackReceived;
 @end
 
 @implementation ChouXiangPaiHomeController
@@ -343,7 +345,28 @@ static NSString *XPFileErrorDetails(NSError *error);
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
     NSLog(@"[ChouXiangPai] Present IMPORT picker, types=%@",identifiers);
-    [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
+    [self presentDocumentPickerWithDiagnostics:picker];
+}
+- (void)presentDocumentPickerWithDiagnostics:(UIDocumentPickerViewController *)picker {
+    self.activeDocumentPicker=picker;
+    self.documentPickerCallbackReceived=NO;
+    __weak typeof(self) weakSelf=self;
+    __weak UIDocumentPickerViewController *weakPicker=picker;
+    UIViewController *presenter=[self visiblePresenter];
+    [presenter presentViewController:picker animated:YES completion:^{
+        NSLog(@"[ChouXiangPai] Document picker presentation completed. mode=%ld",(long)picker.documentPickerMode);
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(30*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        typeof(self) strongSelf=weakSelf;
+        UIDocumentPickerViewController *activePicker=weakPicker;
+        if(!strongSelf || !activePicker || strongSelf.activeDocumentPicker!=activePicker || strongSelf.documentPickerCallbackReceived || !activePicker.presentingViewController) return;
+        NSLog(@"[ChouXiangPai] DIAGNOSTIC: picker is still presented after 30s and no selection/cancel callback was received.");
+        UIAlertController *notice=[UIAlertController alertControllerWithTitle:@"文件选择尚未返回" message:@"丑象派已经成功打开系统文件选择器，但暂时没有收到 iOS 返回的文件选择或取消回调。这不是文件读取权限错误。\n\n如果你点击 iCloud 文件后没有反应，请先取消选择器，再到系统「文件」App 中长按该文件，选择「共享」→「丑象派」上传。\n\n此提示用于定位系统文件提供者交互问题，不会影响当前选择器。" preferredStyle:UIAlertControllerStyleAlert];
+        [notice addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController *top=activePicker;
+        while(top.presentedViewController && !top.presentedViewController.isBeingDismissed) top=top.presentedViewController;
+        if(!top.presentedViewController) [top presentViewController:notice animated:YES completion:nil];
+    });
 }
 - (void)continueWithPickedDocumentURL:(NSURL *)url {
     if(!url) {
@@ -355,15 +378,18 @@ static NSString *XPFileErrorDetails(NSError *error);
     [self handlePickedDocumentURL:url securityScopeStarted:NO];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
     NSLog(@"[ChouXiangPai] didPickDocumentsAtURLs callback: count=%lu",(unsigned long)urls.count);
     [self continueWithPickedDocumentURL:urls.firstObject];
 }
 // Compatibility callback for older document-picker implementations.
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
     NSLog(@"[ChouXiangPai] didPickDocumentAtURL callback: URL=%@",url.absoluteString);
     [self continueWithPickedDocumentURL:url];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.documentPickerCallbackReceived=YES; self.activeDocumentPicker=nil;
     objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSLog(@"[ChouXiangPai] Document picker cancelled.");
 }
@@ -485,7 +511,7 @@ static NSString *XPFileErrorDetails(NSError *error) {
     for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
     NSMutableArray<NSString *> *identifiers=[NSMutableArray array]; for(UTType *type in types) if(type.identifier.length) [identifiers addObject:type.identifier]; UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:identifiers inMode:UIDocumentPickerModeImport]; picker.delegate=self; picker.allowsMultipleSelection=NO; NSLog(@"[ChouXiangPai] Present IMPORT replacement picker, types=%@",identifiers);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
+    [self presentDocumentPickerWithDiagnostics:picker];
 }
 - (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过丑象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
