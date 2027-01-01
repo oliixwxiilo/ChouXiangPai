@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.7.0
+
+- 从 PreferenceLoader 设置面板改为桌面独立 UIKit 应用，安装后可从主屏幕启动。
+- 保留 GitHub Token、DEB / 图标上传、仓库文件管理、Metadata 编辑及 Actions 状态查询功能。
+- 增加桌面应用图标，并配置 Rootless 与原生 RootHide 双构建。
+- RootHide 版使用 RootHide Theos 和专用 Entitlements，不再依赖 RootHidePatcher 转换。
+- 本版本仍需等待 CI 构建及真机安装验证。
+
+
 ## 0.6.5
 
 - 修正文件选择器的 Uniform Type Identifiers 调用，改用 Objective-C 类方法和系统类型常量，避免 Swift 风格语法导致 Objective-C 编译失败。
