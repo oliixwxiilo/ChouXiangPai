@@ -301,18 +301,28 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url=urls.firstObject;
-    if(!url)return;
-    // Wait until Files picker is fully dismissed before presenting the upload confirmation.
-    [controller dismissViewControllerAnimated:YES completion:^{
+    if(!url) {
+        [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
+        return;
+    }
+    // UIKit dismisses UIDocumentPickerViewController before invoking this delegate.
+    // Do not dismiss it a second time; start processing on the next main-queue turn.
+    dispatch_async(dispatch_get_main_queue(), ^{
         [self handlePickedDocumentURL:url];
-    }];
+    });
 }
 // Compatibility callback for older document-picker implementations.
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
-    if(!url)return;
-    [controller dismissViewControllerAnimated:YES completion:^{
+    if(!url) {
+        [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
         [self handlePickedDocumentURL:url];
-    }];
+    });
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    // Cancellation is expected; no upload or error alert is needed.
 }
 - (void)readPickedFileAtURL:(NSURL *)url completion:(void (^)(NSData *data, NSError *error))completion {
     // iCloud Drive / File Provider URLs are security-scoped and may need to download
