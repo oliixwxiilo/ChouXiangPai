@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.8.1
+
+- 清理不再使用的 App 内批量暂存上传流程及旧 UIDocument 读取实验代码，保留单文件 API 上传、多文件网页上传和系统「文件」App 分享入口。
+- 修正网页上传说明，使其与 Safari View Controller 实际实现一致。
+- 对网页上传目录按路径段编码，避免历史目录名称中的特殊字符破坏 URL。
+- 修正源码 README 的当前版本与验证说明。
+- GitHub Actions 增加并发控制，连续推送时取消已过时的构建任务。
+- Rootless 与 RootHide 双构建需以本版本 Actions 结果为准；实机功能仍需回归验证。
+
+
 ## 0.8.0
 
 - 多文件 DEB 上传改为在 App 内打开 GitHub 官方网页；单个 DEB 仍使用丑象派 GitHub API 上传。
