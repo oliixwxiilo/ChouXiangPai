@@ -456,6 +456,9 @@
     UIAlertController *a=[UIAlertController alertControllerWithTitle:name message:path preferredStyle:UIAlertControllerStyleActionSheet];
     if(image)[a addAction:[UIAlertAction actionWithTitle:@"预览图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self previewImageAtPath:path sha:sha];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"替换文件（需确认）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self replaceRepositoryFileAtPath:path sha:sha image:image];}]];
+    if([ext isEqualToString:@"deb"] && [path hasPrefix:@"pool/main/"]) {
+        [a addAction:[UIAlertAction actionWithTitle:@"移动到历史版本（pool/old）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self promptMoveDebAtPath:path sha:sha];}]];
+    }
     [a addAction:[UIAlertAction actionWithTitle:@"删除文件（不可撤销）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self confirmDeletePath:path sha:sha];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UIViewController *presenter=[self visiblePresenter];
@@ -475,6 +478,34 @@
     NSLog(@"[ChouXiangPai] Present modern OPEN replacement picker asCopy=NO, types=%@",[types valueForKey:@"identifier"]);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentDocumentPicker:picker];
+}
+- (void)promptMoveDebAtPath:(NSString *)path sha:(NSString *)sha {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"移动到历史版本" message:@"请输入插件名称作为历史版本目录，例如 PanoramicView。原文件会从 pool/main 移除，并保留在 pool/old 对应目录。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@"插件名称";field.autocapitalizationType=UITextAutocapitalizationTypeWords;}];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"下一步" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqualToString:@"."]) {
+            [self showMessage:@"目录名称无效" message:@"请输入有效的插件名称，不要包含斜杠或路径符号。"];
+            return;
+        }
+        NSString *destination=[NSString stringWithFormat:@"pool/old/%@/%@",folder,path.lastPathComponent];
+        [self confirmMoveRepositoryFileAtPath:path toPath:destination sha:sha];
+    }]];
+    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
+}
+- (void)confirmMoveRepositoryFileAtPath:(NSString *)path toPath:(NSString *)destination sha:(NSString *)sha {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认移动旧版本？" message:[NSString stringWithFormat:@"原位置：%@\n\n新位置：%@\n\n文件内容不会重新上传；移动成功后会从原目录移除，并在 GitHub 生成一次提交。",path,destination] preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"确认移动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        [self showBusy:@"正在移动旧版本…"];
+        [[XPPRepoAPI shared] moveFile:path toPath:destination sha:sha message:[NSString stringWithFormat:@"归档旧版本：%@",path.lastPathComponent] completion:^(NSError *error){
+            [self hideBusy];
+            if(!error && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory];
+            [self showMessage:error?@"移动失败":@"移动成功" message:error.localizedDescription?:[NSString stringWithFormat:@"已移动到：%@",destination]];
+        }];
+    }]];
+    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过丑象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
