@@ -1,6 +1,6 @@
-# 抽象派（ChouXiangPai）
+# 丑象派（ChouXiangPai）
 
-**抽象派** 是面向 iOS 越狱环境的桌面独立应用，用于管理 GitHub 上的 Sileo 软件源，使用 GitHub REST API，不需要在设备上执行 Git clone。
+**丑象派** 是面向 iOS 越狱环境的桌面独立应用，用于管理 GitHub 上的 Sileo 软件源，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
 > 当前源码版本为 0.7.0 开发版。已改为桌面 App，并配置 Rootless / RootHide 双构建；仍需等待 CI 构建结果及目标设备实测，不应视为已验证稳定版。
 
