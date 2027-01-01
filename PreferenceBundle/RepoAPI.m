@@ -102,6 +102,28 @@ static NSString * const XPBranch = @"main";
     if(sha.length) body[@"sha"]=sha;
     [self requestPath:[NSString stringWithFormat:@"/contents/%@",[self encodedPath:path]] method:@"PUT" body:body completion:^(id result,NSError *e){ completion(e); }];
 }
+
+- (void)deleteFile:(NSString *)path sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError *))completion {
+    if(!sha.length){completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"缺少文件 SHA，已取消删除。请刷新目录后重试。"}]);return;}
+    NSDictionary *body=@{@"message":message,@"sha":sha,@"branch":self.branch};
+    [self requestPath:[NSString stringWithFormat:@"/contents/%@",[self encodedPath:path]] method:@"DELETE" body:body completion:^(id result,NSError *e){completion(e);}];
+}
+- (void)replaceData:(NSData *)data toPath:(NSString *)path sha:(NSString *)sha message:(NSString *)message completion:(void (^)(NSError *))completion {
+    if(!data.length || !sha.length){completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空或缺少原文件 SHA。"}]);return;}
+    NSDictionary *body=@{@"message":message,@"content":[data base64EncodedStringWithOptions:0],@"sha":sha,@"branch":self.branch};
+    [self requestPath:[NSString stringWithFormat:@"/contents/%@",[self encodedPath:path]] method:@"PUT" body:body completion:^(id result,NSError *e){completion(e);}];
+}
+- (void)fetchFileData:(NSString *)path completion:(void (^)(NSData *,NSString *,NSError *))completion {
+    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",[self encodedPath:path],self.branch] method:@"GET" body:nil completion:^(id r,NSError *e){
+        if(e){completion(nil,nil,e);return;}
+        NSString *encoded=r[@"content"];
+        if(![encoded isKindOfClass:NSString.class] || !encoded.length){completion(nil,r[@"sha"],[NSError errorWithDomain:@"AbstractPai" code:413 userInfo:@{NSLocalizedDescriptionKey:@"GitHub 未在 Contents API 返回文件内容（文件可能超过 API 内联大小限制）。"}]);return;}
+        NSString *clean=[[encoded componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
+        NSData *data=[[NSData alloc] initWithBase64EncodedString:clean options:0];
+        if(!data){completion(nil,r[@"sha"],[NSError errorWithDomain:@"AbstractPai" code:422 userInfo:@{NSLocalizedDescriptionKey:@"无法解码文件内容。"}]);return;}
+        completion(data,r[@"sha"],nil);
+    }];
+}
 - (void)latestWorkflowStatus:(void (^)(NSDictionary *,NSError *))completion {
     [self requestPath:[NSString stringWithFormat:@"/actions/runs?per_page=1&branch=%@",self.branch] method:@"GET" body:nil completion:^(id r,NSError *e){
         if(e){completion(nil,e);return;} NSArray *runs=r[@"workflow_runs"]; completion(runs.count?runs.firstObject:nil,nil);
