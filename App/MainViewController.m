@@ -312,11 +312,10 @@ static NSString *XPFileErrorDetails(NSError *error);
         [self showMessage:@"未选择文件" message:@"文件选择器没有返回可用的文件地址，请重新选择。"];
         return;
     }
-    // Open-in-place URLs are security-scoped. Acquire access in the picker callback,
-    // then keep it alive through NSFileCoordinator's read and the temporary snapshot.
-    BOOL scopedAccess=[url startAccessingSecurityScopedResource];
-    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, securityScope=%d, URL=%@)",url.lastPathComponent,url.isFileURL,scopedAccess,url.absoluteString);
-    [self handlePickedDocumentURL:url securityScopeStarted:scopedAccess];
+    // Defer security-scope acquisition to the same worker task that coordinates and reads.
+    // This keeps the provider grant active on the thread performing the coordinated access.
+    NSLog(@"[ChouXiangPai] Picked document: %@ (fileURL=%d, scope acquisition deferred, URL=%@)",url.lastPathComponent,url.isFileURL,url.absoluteString);
+    [self handlePickedDocumentURL:url securityScopeStarted:NO];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSLog(@"[ChouXiangPai] didPickDocumentsAtURLs callback: count=%lu",(unsigned long)urls.count);
@@ -342,35 +341,28 @@ static NSString *XPFileErrorDetails(NSError *error) {
     }
     return [parts componentsJoinedByString:@"\\n"];
 }
-- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
+- (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted))completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        // Acquire and release the security scope on the worker that performs the read.
+        BOOL scopeGranted=[url startAccessingSecurityScopedResource];
         NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
         NSError *coordinationError=nil;
-        __block NSURL *snapshotURL=nil;
+        __block NSData *coordinatedData=nil;
         __block NSError *readError=nil;
         NSString *safeName=url.lastPathComponent.length?url.lastPathComponent:@"selected-file";
-        NSString *snapshotName=[NSString stringWithFormat:@"%@-%@",NSUUID.UUID.UUIDString,safeName];
-        NSURL *destination=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:snapshotName]];
-        NSLog(@"[ChouXiangPai] Coordinated read begin: %@, securityScope=%d",safeName,access);
+        NSLog(@"[ChouXiangPai] Coordinated in-place read begin: %@, fileURL=%d, securityScope=%d",safeName,url.isFileURL,scopeGranted);
         [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
-            NSError *copyError=nil;
-            BOOL copied=[[NSFileManager defaultManager] copyItemAtURL:coordinatedURL toURL:destination error:&copyError];
-            if(copied) snapshotURL=destination;
-            else readError=copyError;
+            // Read the bytes while the file provider's coordinated access is active.
+            coordinatedData=[NSData dataWithContentsOfURL:coordinatedURL options:NSDataReadingMappedIfSafe error:&readError];
         }];
-        if(access) [url stopAccessingSecurityScopedResource];
+        if(scopeGranted) [url stopAccessingSecurityScopedResource];
         NSError *finalError=coordinationError?:readError;
-        NSData *data=nil;
-        if(snapshotURL) {
-            data=[NSData dataWithContentsOfURL:snapshotURL options:0 error:&finalError];
-            [[NSFileManager defaultManager] removeItemAtURL:snapshotURL error:nil];
+        if(!coordinatedData && !finalError) {
+            finalError=[NSError errorWithDomain:@"ChouXiangPai.FileRead" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件协调完成，但文件提供者没有返回可读取的数据。"}];
         }
-        if(!data && !finalError) {
-            finalError=[NSError errorWithDomain:@"ChouXiangPai.FileRead" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件协调完成，但未能生成可读取的临时副本。"}];
-        }
-        NSLog(@"[ChouXiangPai] Coordinated read %@: %@, bytes=%lu, error=%@",data?@"success":@"failed",safeName,(unsigned long)data.length,finalError?XPFileErrorDetails(finalError):@"none");
+        NSLog(@"[ChouXiangPai] Coordinated in-place read %@: %@, bytes=%lu, scope=%d, error=%@",coordinatedData?@"success":@"failed",safeName,(unsigned long)coordinatedData.length,scopeGranted,finalError?XPFileErrorDetails(finalError):@"none");
         dispatch_async(dispatch_get_main_queue(), ^{
-            if(completion) completion(data,finalError);
+            if(completion) completion(coordinatedData,finalError,scopeGranted);
         });
     });
 }
@@ -384,10 +376,10 @@ static NSString *XPFileErrorDetails(NSError *error) {
         return;
     }
     [self showBusy:@"正在从文件提供者读取文件（iCloud 文件可能需要先下载）…"];
-    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError) {
+    [self readPickedFileAtURL:url securityScopeStarted:securityScopeStarted completion:^(NSData *data,NSError *readError,BOOL scopeGranted) {
         [self hideBusy];
         if(!data) {
-            NSString *scopeText=securityScopeStarted?@"成功（startAccessing 返回 YES）":@"失败或不适用（startAccessing 返回 NO）"; NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n安全作用域：%@\nURL：%@\n\n%@",url.lastPathComponent,urlType,scopeText,url.absoluteString?:@"（无）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
+            NSString *scopeText=scopeGranted?@"成功（后台读取线程 startAccessing 返回 YES）":@"失败或不适用（后台读取线程 startAccessing 返回 NO）"; NSString *urlType=url.isFileURL?@"file URL":(url.scheme?:@"未知"); NSString *diagnostic=[NSString stringWithFormat:@"文件：%@\nURL 类型：%@\n安全作用域：%@\nURL：%@\n\n%@",url.lastPathComponent,urlType,scopeText,url.absoluteString?:@"（无）",XPFileErrorDetails(readError)]; [self showMessage:@"读取失败" message:diagnostic];
             return;
         }
         if(isReplacement) {
