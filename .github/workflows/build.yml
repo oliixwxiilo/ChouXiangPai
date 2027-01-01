@@ -33,13 +33,13 @@ jobs:
       - name: Verify DEB output
         run: |
           set -e
-          ls -lah .theos/packages/
-          test -n "$(find .theos/packages -maxdepth 1 -name '*.deb' -print -quit)"
+          ls -lah packages/
+          test -n "$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
 
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v4
         with:
           name: ChouXiangPai-0.6.5-rootless
-          path: .theos/packages/*.deb
+          path: packages/*.deb
           if-no-files-found: error
           retention-days: 30
