@@ -10,6 +10,7 @@
 @property(nonatomic,copy) NSString *directoryPath;
 @property(nonatomic,strong) NSArray<NSDictionary *> *entries;
 @property(nonatomic,copy) void (^fileHandler)(NSDictionary *item, UIViewController *presenter);
+- (void)reloadDirectory;
 @end
 
 @implementation XPRepoBrowserController
@@ -207,7 +208,7 @@
         NSString *path=replace[@"replacePath"]; NSString *sha=replace[@"replaceSHA"];
         UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认替换文件" message:[NSString stringWithFormat:@"原路径：%@\n新文件：%@\n大小：%.2f MB\n\n这会覆盖仓库中的现有文件。",path,url.lastPathComponent,(double)replacement.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"确认替换" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在替换文件…"]; [[XPPRepoAPI shared] replaceData:replacement toPath:path sha:sha message:[NSString stringWithFormat:@"替换文件：%@",path] completion:^(NSError *e){[self hideBusy]; [self showMessage:e?@"替换失败":@"替换成功" message:e.localizedDescription?:path];}];}]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认替换" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在替换文件…"]; [[XPPRepoAPI shared] replaceData:replacement toPath:path sha:sha message:[NSString stringWithFormat:@"替换文件：%@",path] completion:^(NSError *e){[self hideBusy]; if(!e && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory]; [self showMessage:e?@"替换失败":@"替换成功" message:e.localizedDescription?:path];}];}]];
         [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil]; objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); return;
     }
     NSString *ext=url.pathExtension.lowercaseString;
@@ -277,7 +278,7 @@
 - (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过抽象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在删除文件…"]; [[XPPRepoAPI shared] deleteFile:path sha:sha message:[NSString stringWithFormat:@"删除文件：%@",path] completion:^(NSError *e){[self hideBusy]; [self showMessage:e?@"删除失败":@"删除成功" message:e.localizedDescription?:path];}];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在删除文件…"]; [[XPPRepoAPI shared] deleteFile:path sha:sha message:[NSString stringWithFormat:@"删除文件：%@",path] completion:^(NSError *e){[self hideBusy]; if(!e && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory]; [self showMessage:e?@"删除失败":@"删除成功" message:e.localizedDescription?:path];}];}]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 
@@ -324,7 +325,7 @@
     if([pid containsString:@"/"]||[pid containsString:@".."]){[self showMessage:@"软件包标识无效" message:@"Package 不能包含路径分隔符。"];return;}
     NSError *e=nil; NSData *d=[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]; if(!d){[self showMessage:@"JSON 编码失败" message:e.localizedDescription];return;}
     NSString *text=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; NSString *path=self.selectedMetadataPath?:[NSString stringWithFormat:@"metadata/packages/%@.json",pid];
-    [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; if(!err && [self.activePresenter isKindOfClass:XPMetadataListController.class]) [(XPMetadataListController *)self.activePresenter reloadMetadata]; [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
+    [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; if(!err && [self.activePresenter isKindOfClass:XPMetadataListController.class]) [(XPMetadataListController *)self.activePresenter reloadMetadata]; if(!err){UINavigationController *nav=[[self visiblePresenter] navigationController]; if([nav.topViewController.title isEqual:@"JSON 编辑器"]) [nav popViewControllerAnimated:YES];} [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
 }
 - (void)checkBuildStatus:(PSSpecifier *)specifier {
     [self showBusy:@"正在查询 GitHub Actions…"];
