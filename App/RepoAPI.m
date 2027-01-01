@@ -134,6 +134,34 @@ static NSString * const XPBranch = @"main";
         dispatch_async(dispatch_get_main_queue(),^{ completion(json?:@{},nil); });
     }] resume];
 }
+- (void)commitTreeEntries:(NSArray<NSDictionary *> *)entries message:(NSString *)message retryCount:(NSUInteger)retryCount completion:(void (^)(NSError *))completion {
+    [self requestPath:[NSString stringWithFormat:@"/git/ref/heads/%@",self.branch] method:@"GET" body:nil completion:^(id ref,NSError *refError) {
+        if(refError) { completion(refError); return; }
+        NSString *head=ref[@"object"][@"sha"];
+        if(!head.length) { completion([NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"无法取得最新分支版本。"}]); return; }
+        [self requestPath:[NSString stringWithFormat:@"/git/commits/%@",head] method:@"GET" body:nil completion:^(id commit,NSError *commitError) {
+            if(commitError) { completion(commitError); return; }
+            NSString *baseTree=commit[@"tree"][@"sha"];
+            if(!baseTree.length) { completion([NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"无法取得最新 Git 树。"}]); return; }
+            [self requestPath:@"/git/trees" method:@"POST" body:@{@"base_tree":baseTree,@"tree":entries} completion:^(id tree,NSError *treeError) {
+                if(treeError) { completion(treeError); return; }
+                NSString *treeSHA=tree[@"sha"];
+                [self requestPath:@"/git/commits" method:@"POST" body:@{@"message":message,@"tree":treeSHA,@"parents":@[head]} completion:^(id newCommit,NSError *newCommitError) {
+                    if(newCommitError) { completion(newCommitError); return; }
+                    [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@"sha":newCommit[@"sha"],@"force":@NO} completion:^(id updated,NSError *updateError) {
+                        NSString *detail=updateError.localizedDescription.lowercaseString;
+                        BOOL race=updateError.code==422 && ([detail containsString:@"not a fast forward"] || [detail containsString:@"fast-forward"]);
+                        if(race && retryCount<3) {
+                            [self commitTreeEntries:entries message:message retryCount:retryCount+1 completion:completion];
+                            return;
+                        }
+                        completion(updateError);
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
 - (void)uploadNewData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError *))completion {
     if (!data.length) { completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空。"}]); return; }
     NSString *encoded=[self encodedPath:path];
@@ -142,22 +170,11 @@ static NSString * const XPBranch = @"main";
         if (!lookupError) { completion([NSError errorWithDomain:@"AbstractPai" code:409 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"目标文件已存在：%@。为避免误覆盖，本次上传已取消。请先在 GitHub 手动处理旧文件。",path]}]); return; }
         if (lookupError.code!=404) { completion(lookupError); return; }
         NSString *blob=[data base64EncodedStringWithOptions:0];
-        [self requestPath:[NSString stringWithFormat:@"/git/ref/heads/%@",self.branch] method:@"GET" body:nil completion:^(id ref,NSError *e){
-            if(e){completion(e);return;} NSString *head=ref[@"object"][@"sha"];
-            [self requestPath:[NSString stringWithFormat:@"/git/commits/%@",head] method:@"GET" body:nil completion:^(id commit,NSError *e2){
-                if(e2){completion(e2);return;} NSString *baseTree=commit[@"tree"][@"sha"];
-                [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":blob,@"encoding":@"base64"} completion:^(id blobResult,NSError *e3){
-                    if(e3){completion(e3);return;}
-                    NSDictionary *entry=@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobResult[@"sha"]};
-                    [self requestPath:@"/git/trees" method:@"POST" body:@{@"base_tree":baseTree,@"tree":@[entry]} completion:^(id tree,NSError *e4){
-                        if(e4){completion(e4);return;}
-                        [self requestPath:@"/git/commits" method:@"POST" body:@{@"message":message,@"tree":tree[@"sha"],@"parents":@[head]} completion:^(id newCommit,NSError *e5){
-                            if(e5){completion(e5);return;}
-                            [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@"sha":newCommit[@"sha"],@"force":@NO} completion:^(id updated,NSError *e6){ completion(e6); }];
-                        }];
-                    }];
-                }];
-            }];
+        [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":blob,@"encoding":@"base64"} completion:^(id blobResult,NSError *blobError){
+            if(blobError){completion(blobError);return;}
+            NSDictionary *entry=@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobResult[@"sha"]};
+            [self commitTreeEntries:@[entry] message:message retryCount:0 completion:completion];
+        }];        }];
         }];
     }];
 }
@@ -215,29 +232,11 @@ static NSString * const XPBranch = @"main";
             if(destinationError.code!=404) { completion(destinationError); return; }
             [self requestPath:[NSString stringWithFormat:@"/git/ref/heads/%@",self.branch] method:@"GET" body:nil completion:^(id ref,NSError *refError) {
                 if(refError) { completion(refError); return; }
-                NSString *head=ref[@"object"][@"sha"];
-                [self requestPath:[NSString stringWithFormat:@"/git/commits/%@",head] method:@"GET" body:nil completion:^(id commit,NSError *commitError) {
-                    if(commitError) { completion(commitError); return; }
-                    NSString *baseTree=commit[@"tree"][@"sha"];
-                    if(!baseTree.length) {
-                        completion([NSError errorWithDomain:@"AbstractPai" code:502 userInfo:@{NSLocalizedDescriptionKey:@"无法取得当前分支的 Git 树。"}]);
-                        return;
-                    }
-                    NSArray *entries=@[
-                        @{@"path":path,@"sha":NSNull.null},
-                        @{@"path":destinationPath,@"mode":@"100644",@"type":@"blob",@"sha":currentSHA}
-                    ];
-                    [self requestPath:@"/git/trees" method:@"POST" body:@{@"base_tree":baseTree,@"tree":entries} completion:^(id tree,NSError *treeError) {
-                        if(treeError) { completion(treeError); return; }
-                        NSString *treeSHA=tree[@"sha"];
-                        [self requestPath:@"/git/commits" method:@"POST" body:@{@"message":message,@"tree":treeSHA,@"parents":@[head]} completion:^(id newCommit,NSError *newCommitError) {
-                            if(newCommitError) { completion(newCommitError); return; }
-                            [self requestPath:[NSString stringWithFormat:@"/git/refs/heads/%@",self.branch] method:@"PATCH" body:@{@"sha":newCommit[@"sha"],@"force":@NO} completion:^(id updated,NSError *updateError) {
-                                completion(updateError);
-                            }];
-                        }];
-                    }];
-                }];
+                NSArray *entries=@[
+                    @{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":NSNull.null},
+                    @{@"path":destinationPath,@"mode":@"100644",@"type":@"blob",@"sha":currentSHA}
+                ];
+                [self commitTreeEntries:entries message:message retryCount:0 completion:completion];
             }];
         }];
     }];
