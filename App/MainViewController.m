@@ -478,6 +478,21 @@
     objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
+    NSObject *finishLock=[NSObject new];
+    __block BOOL didFinish=NO;
+    void (^finish)(NSData *,NSError *)=^(NSData *data,NSError *error) {
+        @synchronized(finishLock) {
+            if(didFinish) return;
+            didFinish=YES;
+        }
+        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,error); });
+    };
+    // File Provider / iCloud coordination can occasionally never call its accessor.
+    // Bound the wait so batch uploads can report the failed item and continue.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        NSError *timeout=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:NSURLErrorTimedOut userInfo:@{NSLocalizedDescriptionKey:@"读取文件超时（35 秒）。请确认文件已下载到本机，或通过系统「文件」App 的共享菜单发送到丑象派，然后重试。"}];
+        finish(nil,timeout);
+    });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSError *coordinationError=nil;
         __block NSError *readError=nil;
@@ -488,16 +503,16 @@
             readError=[NSError errorWithDomain:@"ChouXiangPai.FileProvider" code:1 userInfo:@{NSLocalizedDescriptionKey:@"文件提供者返回的不是本地文件地址。",NSURLErrorKey:url}];
         } else {
             NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
-            [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingForUploading error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+            [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
                 NSError *innerError=nil;
-                NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:0 error:&innerError];
+                NSData *readData=[NSData dataWithContentsOfURL:coordinatedURL options:NSDataReadingMappedIfSafe error:&innerError];
                 if(readData.length) data=[readData copy];
                 else if(innerError) readError=innerError;
             }];
             if(!data && !readError) readError=coordinationError;
         }
         if(scopeGranted) [url stopAccessingSecurityScopedResource];
-        dispatch_async(dispatch_get_main_queue(),^{ if(completion) completion(data,readError); });
+        finish(data,readError);
     });
 }
 - (void)handlePickedDocumentURL:(NSURL *)url securityScopeStarted:(BOOL)securityScopeStarted {
