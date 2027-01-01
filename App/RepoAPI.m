@@ -163,18 +163,16 @@ static NSString * const XPBranch = @"main";
     }];
 }
 - (void)uploadNewData:(NSData *)data toPath:(NSString *)path message:(NSString *)message completion:(void (^)(NSError *))completion {
-    if (!data.length) { completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空。"}]); return; }
+    if(!data.length) { completion([NSError errorWithDomain:@"AbstractPai" code:400 userInfo:@{NSLocalizedDescriptionKey:@"文件内容为空。"}]); return; }
     NSString *encoded=[self encodedPath:path];
-    // Refuse existing paths. This protects published packages and icons from accidental replacement.
-    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",encoded,self.branch] method:@"GET" body:nil completion:^(id existing,NSError *lookupError){
-        if (!lookupError) { completion([NSError errorWithDomain:@"AbstractPai" code:409 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"目标文件已存在：%@。为避免误覆盖，本次上传已取消。请先在 GitHub 手动处理旧文件。",path]}]); return; }
-        if (lookupError.code!=404) { completion(lookupError); return; }
+    [self requestPath:[NSString stringWithFormat:@"/contents/%@?ref=%@",encoded,self.branch] method:@"GET" body:nil completion:^(id existing,NSError *lookupError) {
+        if(!lookupError) { completion([NSError errorWithDomain:@"AbstractPai" code:409 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"目标文件已存在：%@。为避免误覆盖，本次上传已取消。",path]}]); return; }
+        if(lookupError.code!=404) { completion(lookupError); return; }
         NSString *blob=[data base64EncodedStringWithOptions:0];
-        [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":blob,@"encoding":@"base64"} completion:^(id blobResult,NSError *blobError){
-            if(blobError){completion(blobError);return;}
+        [self requestPath:@"/git/blobs" method:@"POST" body:@{@"content":blob,@"encoding":@"base64"} completion:^(id blobResult,NSError *blobError) {
+            if(blobError) { completion(blobError); return; }
             NSDictionary *entry=@{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":blobResult[@"sha"]};
             [self commitTreeEntries:@[entry] message:message retryCount:0 completion:completion];
-        }];        }];
         }];
     }];
 }
@@ -230,14 +228,11 @@ static NSString * const XPBranch = @"main";
                 return;
             }
             if(destinationError.code!=404) { completion(destinationError); return; }
-            [self requestPath:[NSString stringWithFormat:@"/git/ref/heads/%@",self.branch] method:@"GET" body:nil completion:^(id ref,NSError *refError) {
-                if(refError) { completion(refError); return; }
-                NSArray *entries=@[
-                    @{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":NSNull.null},
-                    @{@"path":destinationPath,@"mode":@"100644",@"type":@"blob",@"sha":currentSHA}
-                ];
-                [self commitTreeEntries:entries message:message retryCount:0 completion:completion];
-            }];
+            NSArray *entries=@[
+                @{@"path":path,@"mode":@"100644",@"type":@"blob",@"sha":NSNull.null},
+                @{@"path":destinationPath,@"mode":@"100644",@"type":@"blob",@"sha":currentSHA}
+            ];
+            [self commitTreeEntries:entries message:message retryCount:0 completion:completion];
         }];
     }];
 }
