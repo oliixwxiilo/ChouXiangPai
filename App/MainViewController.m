@@ -232,7 +232,7 @@
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title=@"抽象派";
+    self.title=@"丑象派";
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.tableView.rowHeight=72;
     self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
@@ -330,7 +330,7 @@
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)confirmAndUploadData:(NSData *)data path:(NSString *)path message:(NSString *)message {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认上传" message:[NSString stringWithFormat:@"目标：%@\n大小：%.2f MB\n\n若目标路径已存在，抽象派会拒绝上传，避免意外覆盖。",path,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认上传" message:[NSString stringWithFormat:@"目标：%@\n大小：%.2f MB\n\n若目标路径已存在，丑象派会拒绝上传，避免意外覆盖。",path,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"上传并提交" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self uploadData:data path:path message:message]; }]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
@@ -372,7 +372,7 @@
     [[self visiblePresenter] presentViewController:picker animated:YES completion:nil];
 }
 - (void)confirmDeletePath:(NSString *)path sha:(NSString *)sha {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过抽象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认永久删除？" message:[NSString stringWithFormat:@"将从软件源仓库删除：\n%@\n\n此操作会产生 Git 提交，且无法通过丑象派自动恢复。",path] preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self showBusy:@"正在删除文件…"]; [[XPPRepoAPI shared] deleteFile:path sha:sha message:[NSString stringWithFormat:@"删除文件：%@",path] completion:^(NSError *e){[self hideBusy]; if(!e && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory]; [self showMessage:e?@"删除失败":@"删除成功" message:e.localizedDescription?:path];}];}]];
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
