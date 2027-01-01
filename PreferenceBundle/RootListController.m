@@ -169,6 +169,54 @@
 }
 @end
 
+@interface XPMetadataEditorController : UIViewController
+@property(nonatomic,strong) NSDictionary *metadata;
+@property(nonatomic,copy) void (^saveHandler)(NSDictionary *updated);
+@property(nonatomic,copy) void (^advancedHandler)(NSDictionary *metadata);
+@property(nonatomic,strong) NSMutableDictionary<NSString *,UITextField *> *fields;
+@property(nonatomic,strong) UITextView *descriptionView;
+@end
+
+@implementation XPMetadataEditorController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title=@"Metadata 编辑";
+    self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    self.fields=[NSMutableDictionary dictionary];
+    UIScrollView *scroll=[UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints=NO; scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;
+    UIStackView *stack=[[UIStackView alloc] init]; stack.translatesAutoresizingMaskIntoConstraints=NO; stack.axis=UILayoutConstraintAxisVertical; stack.spacing=14;
+    [self.view addSubview:scroll]; [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[[scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],[scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],[scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],[stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],[stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],[stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:16],[stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-16]]];
+    UILabel *intro=[UILabel new]; intro.text=@"填写软件源 Metadata。软件包标识必须与 DEB 的 Package 完全一致；插件介绍支持多行输入。未修改的其他 JSON 字段会原样保留。"; intro.numberOfLines=0; intro.font=[UIFont preferredFontForTextStyle:UIFontTextStyle footnote]; intro.textColor=UIColor.secondaryLabelColor; [stack addArrangedSubview:intro];
+    NSArray *keys=@[@"软件包标识",@"插件名称",@"当前版本",@"支持的系统",@"插件图标"];
+    NSDictionary *hints=@{@"软件包标识":@"例如 com.example.package",@"插件名称":@"软件包在软件源中显示的名称",@"当前版本":@"例如 1.2.0",@"支持的系统":@"例如 iOS 15.0 及以上",@"插件图标":@"图标路径或软件源使用的图标标识"};
+    for(NSString *key in keys) {
+        UILabel *label=[UILabel new]; label.text=key; label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; [stack addArrangedSubview:label];
+        UITextField *field=[UITextField new]; field.borderStyle=UITextBorderStyleRoundedRect; field.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; field.placeholder=hints[key]; field.text=[self.metadata[key] isKindOfClass:NSString.class]?self.metadata[key]:@""; field.clearButtonMode=UITextFieldViewModeWhileEditing; field.autocorrectionType=UITextAutocorrectionTypeNo;
+        if([key isEqual:@"软件包标识"]||[key isEqual:@"插件图标"])field.autocapitalizationType=UITextAutocapitalizationTypeNone;
+        [stack addArrangedSubview:field]; self.fields[key]=field;
+    }
+    UILabel *descLabel=[UILabel new]; descLabel.text=@"插件介绍"; descLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; [stack addArrangedSubview:descLabel];
+    self.descriptionView=[UITextView new]; self.descriptionView.translatesAutoresizingMaskIntoConstraints=NO; self.descriptionView.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody]; self.descriptionView.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; self.descriptionView.layer.cornerRadius=10; self.descriptionView.layer.borderWidth=0.5; self.descriptionView.layer.borderColor=UIColor.separatorColor.CGColor; self.descriptionView.text=[self.metadata[@"插件介绍"] isKindOfClass:NSString.class]?self.metadata[@"插件介绍"]:@""; [stack addArrangedSubview:self.descriptionView]; [self.descriptionView.heightAnchor constraintGreaterThanOrEqualToConstant:150].active=YES;
+    UILabel *note=[UILabel new]; note.text=@"更新日志等数组或嵌套结构请使用高级 JSON 编辑器。"; note.numberOfLines=0; note.font=[UIFont preferredFontForTextStyle:UIFontTextStyle footnote]; note.textColor=UIColor.secondaryLabelColor; [stack addArrangedSubview:note];
+    UIButton *advanced=[UIButton buttonWithType:UIButtonTypeSystem]; [advanced setTitle:@"打开高级 JSON 编辑器" forState:UIControlStateNormal]; advanced.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading; [advanced addTarget:self action:@selector(openAdvanced) forControlEvents:UIControlEventTouchUpInside]; [stack addArrangedSubview:advanced];
+}
+- (NSDictionary *)updatedMetadata {
+    NSMutableDictionary *updated=[self.metadata mutableCopy]?:[NSMutableDictionary dictionary];
+    for(NSString *key in self.fields) {
+        NSString *value=[self.fields[key].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+        if(value.length)updated[key]=value; else [updated removeObjectForKey:key];
+    }
+    NSString *description=[self.descriptionView.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+    if(description.length)updated[@"插件介绍"]=description; else [updated removeObjectForKey:@"插件介绍"];
+    return updated;
+}
+- (void)save { if(self.saveHandler)self.saveHandler([self updatedMetadata]); }
+- (void)openAdvanced { if(self.advancedHandler)self.advancedHandler([self updatedMetadata]); }
+@end
+
 @interface ChouXiangPaiPrefs : PSListController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
@@ -303,13 +351,18 @@
     [[XPPRepoAPI shared] fetchTextFile:path completion:^(NSString *content,NSString *sha,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} self.selectedMetadataPath=path; self.selectedMetadataSHA=sha; NSData *d=[content dataUsingEncoding:NSUTF8StringEncoding]; NSDictionary *obj=[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]; if(![obj isKindOfClass:NSDictionary.class]){[self showMessage:@"JSON 格式错误" message:@"无法解析该资料文件。"];return;} [self editMetadataText:obj]; }];
 }
 - (void)editMetadataText:(NSDictionary *)metadata {
-    NSArray *keys=@[@"软件包标识",@"插件名称",@"当前版本",@"插件介绍",@"支持的系统",@"插件图标"];
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"编辑 Metadata" message:@"字段名称与软件源现有 JSON 一致。更新日志为版本数组，请使用高级 JSON 编辑器维护；未填写的字段会从资料中移除。" preferredStyle:UIAlertControllerStyleAlert];
-    for(NSString *key in keys){ [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=key; id v=metadata[key]; if([v isKindOfClass:NSString.class])f.text=v; f.clearButtonMode=UITextFieldViewModeWhileEditing; }]; }
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"高级 JSON 编辑" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self advancedJSONEditor:metadata]; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSMutableDictionary *updated=[metadata mutableCopy]; for(NSUInteger i=0;i<keys.count;i++){NSString *v=[a.textFields[i].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@""; if(v.length)updated[keys[i]]=v; else [updated removeObjectForKey:keys[i]];} [self saveMetadata:updated]; }]];
-    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
+    XPMetadataEditorController *editor=[XPMetadataEditorController new];
+    editor.metadata=[metadata copy]?:@{};
+    __weak typeof(self) weakSelf=self;
+    editor.saveHandler=^(NSDictionary *updated){[weakSelf saveMetadata:updated];};
+    editor.advancedHandler=^(NSDictionary *current){[weakSelf advancedJSONEditor:current];};
+    UIViewController *presenter=[self visiblePresenter];
+    UINavigationController *nav=presenter.navigationController;
+    if(nav)[nav pushViewController:editor animated:YES];
+    else {
+        UINavigationController *editorNav=[[UINavigationController alloc] initWithRootViewController:editor];
+        [presenter presentViewController:editorNav animated:YES completion:nil];
+    }
 }
 - (void)advancedJSONEditor:(NSDictionary *)metadata {
     NSString *json=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:nil] encoding:NSUTF8StringEncoding];
