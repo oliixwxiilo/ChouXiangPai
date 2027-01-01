@@ -15,11 +15,36 @@ static NSString * const XPBranch = @"main";
 @implementation XPPRepoAPI
 + (instancetype)shared { static XPPRepoAPI *x; static dispatch_once_t once; dispatch_once(&once, ^{ x=[XPPRepoAPI new]; }); return x; }
 - (instancetype)init { if ((self=[super init])) { _owner=XPOwner; _repository=XPRepo; _branch=XPBranch; } return self; }
-- (void)saveToken:(NSString *)token {
-    NSData *data=[token dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *q=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrService:XPTokenService,(__bridge id)kSecAttrAccount:@"github-token"};
-    SecItemDelete((__bridge CFDictionaryRef)q);
-    if (data.length) { NSMutableDictionary *a=[q mutableCopy]; a[(__bridge id)kSecValueData]=data; a[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly; SecItemAdd((__bridge CFDictionaryRef)a,NULL); }
+- (BOOL)saveToken:(NSString *)token error:(NSError **)error {
+    NSString *clean=[token stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSDictionary *query=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+                          (__bridge id)kSecAttrService:XPTokenService,
+                          (__bridge id)kSecAttrAccount:@"github-token"};
+    OSStatus status=SecItemDelete((__bridge CFDictionaryRef)query);
+    if(status!=errSecSuccess && status!=errSecItemNotFound) {
+        CFStringRef message=SecCopyErrorMessageString(status,NULL);
+        NSString *detail=message?CFBridgingRelease(message):@"未知错误";
+        if(error)*error=[NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"清理旧 Token 失败（Keychain %d）：%@",(int)status,detail]}];
+        return NO;
+    }
+    if(!clean.length) return YES;
+    NSData *data=[clean dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableDictionary *item=[query mutableCopy];
+    item[(__bridge id)kSecValueData]=data;
+    item[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    status=SecItemAdd((__bridge CFDictionaryRef)item,NULL);
+    if(status!=errSecSuccess) {
+        CFStringRef message=SecCopyErrorMessageString(status,NULL);
+        NSString *detail=message?CFBridgingRelease(message):@"未知错误";
+        if(error)*error=[NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"写入 iPhone Keychain 失败（OSStatus %d）：%@。请检查 App 签名的 Keychain 权限。",(int)status,detail]}];
+        return NO;
+    }
+    NSString *saved=[self token];
+    if(![saved isEqualToString:clean]) {
+        if(error)*error=[NSError errorWithDomain:@"ChouXiangPai.Keychain" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Token 写入后无法从 Keychain 读回，保存未通过验证。"}];
+        return NO;
+    }
+    return YES;
 }
 - (NSString *)token {
     NSDictionary *q=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrService:XPTokenService,(__bridge id)kSecAttrAccount:@"github-token",(__bridge id)kSecReturnData:@YES,(__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
