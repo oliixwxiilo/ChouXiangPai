@@ -337,14 +337,13 @@
 - (void)chooseIcon:(id)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTTypeImage] ]; }
 static NSString *XPFileErrorDetails(NSError *error);
 - (void)presentPickerForTypes:(NSArray<UTType *> *)types {
-    // Import mode asks the document provider to materialize a copy for this app.
-    // The returned URL is then read locally; no provider URL or security scope is retained.
-    NSMutableArray<NSString *> *identifiers=[NSMutableArray array];
-    for(UTType *type in types) if(type.identifier.length) [identifiers addObject:type.identifier];
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:identifiers inMode:UIDocumentPickerModeImport];
+    // Use Apple's modern document-picker API (iOS 14+) and request an app-owned copy.
+    // Full-screen presentation follows the stable pattern used by other iOS file-picker clients.
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate=self;
     picker.allowsMultipleSelection=NO;
-    NSLog(@"[ChouXiangPai] Present IMPORT picker, types=%@",identifiers);
+    picker.modalPresentationStyle=UIModalPresentationFullScreen;
+    NSLog(@"[ChouXiangPai] Present modern OPEN picker asCopy=YES, types=%@",[types valueForKey:@"identifier"]);
     [self presentDocumentPickerWithDiagnostics:picker];
 }
 - (void)presentDocumentPickerWithDiagnostics:(UIDocumentPickerViewController *)picker {
@@ -507,9 +506,9 @@ static NSString *XPFileErrorDetails(NSError *error) {
 - (void)replaceRepositoryFileAtPath:(NSString *)path sha:(NSString *)sha image:(BOOL)image {
     self.uploadDirectory=[path stringByDeletingLastPathComponent]; self.browsePath=path;
     NSArray *types=image?@[UTTypeImage]:@[UTTypeItem];
-    NSMutableArray<NSString *> *typeIdentifiers=[NSMutableArray array];
-    for(UTType *type in types) if(type.identifier.length) [typeIdentifiers addObject:type.identifier];
-    NSMutableArray<NSString *> *identifiers=[NSMutableArray array]; for(UTType *type in types) if(type.identifier.length) [identifiers addObject:type.identifier]; UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:identifiers inMode:UIDocumentPickerModeImport]; picker.delegate=self; picker.allowsMultipleSelection=NO; NSLog(@"[ChouXiangPai] Present IMPORT replacement picker, types=%@",identifiers);
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+    picker.delegate=self; picker.allowsMultipleSelection=NO; picker.modalPresentationStyle=UIModalPresentationFullScreen;
+    NSLog(@"[ChouXiangPai] Present modern OPEN replacement picker asCopy=YES, types=%@",[types valueForKey:@"identifier"]);
     objc_setAssociatedObject(self,@selector(documentPicker:didPickDocumentsAtURLs:),@{@"replacePath":path,@"replaceSHA":sha?:@"",@"image":@(image)},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentDocumentPickerWithDiagnostics:picker];
 }
