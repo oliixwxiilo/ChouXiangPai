@@ -6,6 +6,7 @@
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>连接设置 / Token</string><key>action</key><string>configureRepository:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>上传 DEB（可选当前版 / 历史版）</string><key>action</key><string>chooseDeb:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>上传图片到 assets/icons</string><key>action</key><string>chooseIcon:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>文件浏览 / 图片预览 / 替换 / 删除</string><key>action</key><string>browseRepository:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>Metadata 创建 / 编辑 / 高级 JSON</string><key>action</key><string>manageMetadata:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>查看最近构建状态</string><key>action</key><string>checkBuildStatus:</string></dict>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>仓库：oliixwxiilo/oliixwxiilo.github.io · main</string></dict>
