@@ -174,6 +174,8 @@
 @property(nonatomic,copy) void (^advancedHandler)(NSDictionary *metadata);
 @property(nonatomic,strong) NSMutableDictionary<NSString *,UITextField *> *fields;
 @property(nonatomic,strong) UITextView *descriptionView;
+@property(nonatomic,strong) UITextField *changelogVersionField;
+@property(nonatomic,strong) UITextView *changelogContentView;
 @end
 
 @implementation XPMetadataEditorController
@@ -199,7 +201,15 @@
     }
     UILabel *descLabel=[UILabel new]; descLabel.text=@"插件介绍"; descLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; [stack addArrangedSubview:descLabel];
     self.descriptionView=[UITextView new]; self.descriptionView.translatesAutoresizingMaskIntoConstraints=NO; self.descriptionView.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody]; self.descriptionView.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; self.descriptionView.layer.cornerRadius=10; self.descriptionView.layer.borderWidth=0.5; self.descriptionView.layer.borderColor=UIColor.separatorColor.CGColor; self.descriptionView.text=[self.metadata[@"插件介绍"] isKindOfClass:NSString.class]?self.metadata[@"插件介绍"]:@""; [stack addArrangedSubview:self.descriptionView]; [self.descriptionView.heightAnchor constraintGreaterThanOrEqualToConstant:150].active=YES;
-    UILabel *note=[UILabel new]; note.text=@"更新日志等数组或嵌套结构请使用高级 JSON 编辑器。"; note.numberOfLines=0; note.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; note.textColor=UIColor.secondaryLabelColor; [stack addArrangedSubview:note];
+    UILabel *logTitle=[UILabel new]; logTitle.text=@"更新日志"; logTitle.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; [stack addArrangedSubview:logTitle];
+    UILabel *logHint=[UILabel new]; logHint.text=@"填写当前版本的更新说明，每行一条。保存后会添加到更新日志顶部，旧版本记录会保留。"; logHint.numberOfLines=0; logHint.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; logHint.textColor=UIColor.secondaryLabelColor; [stack addArrangedSubview:logHint];
+    self.changelogVersionField=[UITextField new]; self.changelogVersionField.borderStyle=UITextBorderStyleRoundedRect; self.changelogVersionField.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; self.changelogVersionField.placeholder=@"更新日志对应的版本号"; self.changelogVersionField.text=[self.metadata[@"当前版本"] isKindOfClass:NSString.class]?self.metadata[@"当前版本"]:@"";
+    NSArray *logs=[self.metadata[@"更新日志"] isKindOfClass:NSArray.class]?self.metadata[@"更新日志"]:@[];
+    NSDictionary *latest=nil;
+    for(NSDictionary *entry in logs) { if([entry isKindOfClass:NSDictionary.class] && [entry[@"版本"] isEqualToString:self.changelogVersionField.text]) { latest=entry; break; } }
+    NSArray *lines=[latest[@"内容"] isKindOfClass:NSArray.class]?latest[@"内容"]:@[];
+    [stack addArrangedSubview:self.changelogVersionField];
+    self.changelogContentView=[UITextView new]; self.changelogContentView.translatesAutoresizingMaskIntoConstraints=NO; self.changelogContentView.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody]; self.changelogContentView.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; self.changelogContentView.layer.cornerRadius=10; self.changelogContentView.layer.borderWidth=0.5; self.changelogContentView.layer.borderColor=UIColor.separatorColor.CGColor; self.changelogContentView.text=[lines componentsJoinedByString:@"\\n"]; [stack addArrangedSubview:self.changelogContentView]; [self.changelogContentView.heightAnchor constraintGreaterThanOrEqualToConstant:140].active=YES;
     UIButton *advanced=[UIButton buttonWithType:UIButtonTypeSystem]; [advanced setTitle:@"打开高级 JSON 编辑器" forState:UIControlStateNormal]; advanced.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading; [advanced addTarget:self action:@selector(openAdvanced) forControlEvents:UIControlEventTouchUpInside]; [stack addArrangedSubview:advanced];
 }
 - (NSDictionary *)updatedMetadata {
@@ -210,6 +220,19 @@
     }
     NSString *description=[self.descriptionView.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
     if(description.length)updated[@"插件介绍"]=description; else [updated removeObjectForKey:@"插件介绍"];
+    NSString *logVersion=[self.changelogVersionField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+    NSMutableArray *logLines=[NSMutableArray array];
+    for(NSString *line in [self.changelogContentView.text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *trimmed=[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(trimmed.length)[logLines addObject:trimmed];
+    }
+    if(logVersion.length && logLines.count) {
+        NSMutableArray *allLogs=[updated[@"更新日志"] isKindOfClass:NSArray.class]?[updated[@"更新日志"] mutableCopy]:[NSMutableArray array];
+        NSIndexSet *matches=[allLogs indexesOfObjectsPassingTest:^BOOL(id obj,NSUInteger idx,BOOL *stop){return [obj isKindOfClass:NSDictionary.class] && [obj[@"版本"] isEqualToString:logVersion];}];
+        if(matches.count)[allLogs removeObjectsAtIndexes:matches];
+        [allLogs insertObject:@{@"版本":logVersion,@"内容":logLines} atIndex:0];
+        updated[@"更新日志"]=allLogs;
+    }
     return updated;
 }
 - (void)save { if(self.saveHandler)self.saveHandler([self updatedMetadata]); }
