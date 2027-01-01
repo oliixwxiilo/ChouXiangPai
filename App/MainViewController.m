@@ -370,18 +370,40 @@ static NSString *XPFileErrorDetails(NSError *error) {
     return [parts componentsJoinedByString:@"\\n"];
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error, BOOL scopeGranted))completion {
-    // UIDocument automatically manages security-scoped access and file coordination
-    // for external documents, including iCloud Drive and File Provider URLs.
+    // UIDocument manages security-scoped access and file coordination for external documents.
     (void)access;
     XPExternalDataDocument *document=[[XPExternalDataDocument alloc] initWithFileURL:url];
+    __block BOOL finished=NO;
+    void (^finishOnce)(NSData *,NSError *)=^(NSData *data,NSError *error) {
+        BOOL shouldFinish=NO;
+        @synchronized(document) {
+            if(!finished) { finished=YES; shouldFinish=YES; }
+        }
+        if(shouldFinish && completion) {
+            dispatch_async(dispatch_get_main_queue(),^{ completion(data,error,YES); });
+        }
+    };
     NSLog(@"[ChouXiangPai] UIDocument open begin: %@, URL=%@",url.lastPathComponent,url.absoluteString);
+    // File Provider implementations may never call UIDocument's completion handler.
+    // Do not leave the app's busy UI spinning forever in that case.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        NSError *timeout=[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:45 userInfo:@{NSLocalizedDescriptionKey:@"等待 iCloud／文件提供者响应超过 45 秒。文件提供者没有完成 UIDocument 打开操作；请确认文件已下载，或先将文件复制到“我的 iPhone”后重试。",NSFilePathErrorKey:url.path?:@""}];
+        BOOL timedOut=NO;
+        @synchronized(document) { if(!finished) timedOut=YES; }
+        if(timedOut) {
+            NSLog(@"[ChouXiangPai] UIDocument open TIMEOUT after 45s: %@, state=%lu",url.lastPathComponent,(unsigned long)document.documentState);
+            finishOnce(nil,timeout);
+        }
+    });
     [document openWithCompletionHandler:^(BOOL success) {
         NSData *data=success?[document.loadedData copy]:nil;
         NSError *readError=success?nil:(document.readError?:[NSError errorWithDomain:@"ChouXiangPai.UIDocument" code:1 userInfo:@{NSLocalizedDescriptionKey:@"UIDocument 无法打开所选文件。",NSFilePathErrorKey:url.path?:@""}]);
         NSLog(@"[ChouXiangPai] UIDocument open %@: %@, bytes=%lu, state=%lu, error=%@",success?@"success":@"failed",url.lastPathComponent,(unsigned long)data.length,(unsigned long)document.documentState,readError?XPFileErrorDetails(readError):@"none");
+        BOOL wasAlreadyFinished=NO;
+        @synchronized(document) { wasAlreadyFinished=finished; }
+        if(!wasAlreadyFinished) finishOnce(data,readError);
         [document closeWithCompletionHandler:^(BOOL closeSuccess) {
             NSLog(@"[ChouXiangPai] UIDocument close %@: %@",closeSuccess?@"success":@"failed",url.lastPathComponent);
-            if(completion) completion(data,readError,YES);
         }];
     }];
 }
