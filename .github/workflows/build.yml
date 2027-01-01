@@ -1,0 +1,45 @@
+name: Build ChouXiangPai
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build rootless DEB
+    runs-on: macos-14
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Theos
+        uses: waruhachi/theos-action@v2.6.6
+        with:
+          theos-src: 'theos/theos'
+          theos-branch: 'master'
+          sdks-src: 'theos/sdks'
+          sdks-branch: 'master'
+
+      - name: Build package
+        run: |
+          make clean
+          make package FINALPACKAGE=1
+
+      - name: Verify DEB output
+        run: |
+          set -e
+          ls -lah .theos/packages/
+          test -n "$(find .theos/packages -maxdepth 1 -name '*.deb' -print -quit)"
+
+      - name: Upload DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChouXiangPai-0.6.5-rootless
+          path: .theos/packages/*.deb
+          if-no-files-found: error
+          retention-days: 30
