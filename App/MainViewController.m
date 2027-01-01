@@ -265,6 +265,14 @@
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.tableView.rowHeight=72;
     self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(xp_receiveExternalDocument:) name:@"XPReceiveExternalDocument" object:nil];
+}
+- (void)xp_receiveExternalDocument:(NSNotification *)notification {
+    NSURL *url=[notification.object isKindOfClass:NSURL.class]?notification.object:nil;
+    if(!url) return;
+    NSLog(@"[ChouXiangPai] Received external document URL: %@",url.absoluteString);
+    self.uploadDirectory=[@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:url.pathExtension.lowercaseString]?@"assets/icons":@"pool/main";
+    [self continueWithPickedDocumentURL:url];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0?3:3; }
