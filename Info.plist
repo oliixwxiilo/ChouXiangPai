@@ -8,8 +8,23 @@
   <key>CFBundleName</key><string>丑象派</string>
   <key>CFBundleExecutable</key><string>ChouXiangPai</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>0.7.9</string>
-  <key>CFBundleShortVersionString</key><string>0.7.8</string>
+  <key>CFBundleVersion</key><string>0.8.0</string>
+  <key>CFBundleShortVersionString</key><string>0.8.0</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>图片文件</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.image</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>通用文件（包括 DEB）</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.data</string></array>
+    </dict>
+  </array>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>15.0</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
