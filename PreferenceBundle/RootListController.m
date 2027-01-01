@@ -3,81 +3,116 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "RepoAPI.h"
+#import <objc/runtime.h>
 
 @interface ChouXiangPaiPrefs : PSListController <UIDocumentPickerDelegate>
-@property(nonatomic,copy) NSString *destinationPath;
+@property(nonatomic,strong) NSString *uploadDirectory;
+@property(nonatomic,strong) NSString *selectedMetadataPath;
+@property(nonatomic,strong) NSString *selectedMetadataSHA;
 @end
 
 @implementation ChouXiangPaiPrefs
-- (void)viewDidLoad { [super viewDidLoad]; self.title=@"抽象派"; }
-- (NSArray *)specifiers {
-    if (!_specifiers) {
-        NSMutableArray *items=[NSMutableArray array];
-        PSSpecifier *(^group)(NSString *)=[PSSpecifier preferenceSpecifierNamed:nil target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        PSSpecifier *(^button)(NSString *,SEL)=^PSSpecifier *(NSString *name,SEL action) {
-            return [PSSpecifier preferenceSpecifierNamed:name target:self set:nil get:nil detail:nil cell:PSButtonCell edit:action];
-        };
-        [items addObject:group(@"GitHub 连接")];
-        [items addObject:button(@"设置 GitHub Token",@selector(configureToken))];
-        [items addObject:group(@"软件源文件")];
-        [items addObject:button(@"上传 DEB 到 pool/main",@selector(uploadDeb))];
-        [items addObject:button(@"上传图标到 assets/icons",@selector(uploadIcon))];
-        [items addObject:button(@"查看 Metadata 文件",@selector(listMetadata))];
-        [items addObject:group(@"自动构建")];
-        [items addObject:button(@"查看最近 GitHub Actions",@selector(checkBuild))];
-        _specifiers=items;
-    }
-    return _specifiers;
-}
-- (void)alert:(NSString *)title message:(NSString *)message {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-- (void)configureToken {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub Token" message:@"Token 将保存在本机 Keychain。建议只授予目标软件源仓库的 Contents 读写权限及 Actions 只读权限。" preferredStyle:UIAlertControllerStyleAlert];
+- (NSArray *)specifiers { if (!_specifiers) _specifiers=[self loadSpecifiersFromPlistName:@"Root" target:self]; return _specifiers; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title=@"抽象派"; self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever; }
+- (void)showMessage:(NSString *)title message:(NSString *)message { UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [self presentViewController:a animated:YES completion:nil]; }
+- (void)configureRepository:(PSSpecifier *)specifier {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub 连接设置" message:@"仓库已预设为 oliixwxiilo/oliixwxiilo.github.io，分支 main。请输入具有 Contents 读写权限的 Fine-grained PAT。建议同时授予 Actions 只读权限。" preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"github_pat_…"; f.secureTextEntry=YES; f.text=[[XPPRepoAPI shared] token]; }];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [[XPPRepoAPI shared] saveToken:a.textFields.firstObject.text?:@""]; [self alert:@"已保存" message:@"Token 已写入 Keychain。"]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"保存并测试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSString *t=a.textFields.firstObject.text?:@""; [[XPPRepoAPI shared] saveToken:t]; [[XPPRepoAPI shared] requestPath:@"/contents/README.md?ref=main" method:@"GET" body:nil completion:^(id r,NSError *e){ [self showMessage:e?@"连接失败":@"连接成功" message:e.localizedDescription?:@"已成功读取软件源 README.md。"]; }]; }]];
     [self presentViewController:a animated:YES completion:nil];
 }
-- (void)uploadDeb { self.destinationPath=@"pool/main/"; [self chooseFile]; }
-- (void)uploadIcon { self.destinationPath=@"assets/icons/"; [self chooseFile]; }
-- (void)chooseFile {
-    NSArray *types=@[UTTypeItem];
-    UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
-    p.delegate=self; [self presentViewController:p animated:YES completion:nil];
+- (void)chooseDeb:(PSSpecifier *)specifier { self.uploadDirectory=@"pool/main"; [self presentPickerForTypes:@[UTType(filenameExtension:@"deb")] ]; }
+- (void)chooseIcon:(PSSpecifier *)specifier { self.uploadDirectory=@"assets/icons"; [self presentPickerForTypes:@[UTType.png,UTType.jpeg,UTType.webp] ]; }
+- (void)presentPickerForTypes:(NSArray<UTType *> *)types {
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES]; picker.delegate=self; picker.allowsMultipleSelection=NO; [self presentViewController:picker animated:YES completion:nil];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url=urls.firstObject; if(!url)return;
-    BOOL access=[url startAccessingSecurityScopedResource];
-    NSData *data=[NSData dataWithContentsOfURL:url];
-    if(access)[url stopAccessingSecurityScopedResource];
-    if(!data.length){[self alert:@"读取失败" message:@"无法读取所选文件。"];return;}
-    NSString *path=[self.destinationPath stringByAppendingString:url.lastPathComponent];
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认上传" message:[NSString stringWithFormat:@"目标路径：%@\n文件大小：%.2f MB",path,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
+    NSString *ext=url.pathExtension.lowercaseString;
+    if ([self.uploadDirectory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) { [self showMessage:@"图片格式不支持" message:@"软件源图标只接受 PNG、JPG、JPEG、WEBP。"] ; return; }
+    BOOL access=[url startAccessingSecurityScopedResource]; NSError *readError=nil; NSData *data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError]; if(access)[url stopAccessingSecurityScopedResource];
+    if(!data){[self showMessage:@"读取失败" message:readError.localizedDescription?:@"无法读取文件。"] ;return;}
+    NSString *name=url.lastPathComponent;
+    if ([self.uploadDirectory isEqual:@"pool/main"]) {
+        UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"选择 DEB 目录" message:[NSString stringWithFormat:@"%@ · %.2f MB\n默认发布目录为 pool/main。",name,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleActionSheet];
+        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self confirmAndUploadData:data path:[@"pool/main" stringByAppendingPathComponent:name] message:@"发布软件包：上传 DEB"]; }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self askOldPackageFolderForName:name data:data]; }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        UIPopoverPresentationController *pop=choice.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:choice animated:YES completion:nil];
+    } else {
+        [self confirmAndUploadData:data path:[self.uploadDirectory stringByAppendingPathComponent:name] message:@"更新软件源图标"];
+    }
+}
+- (void)askOldPackageFolderForName:(NSString *)name data:(NSData *)data {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称目录，例如 PanoramicView。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"插件名称"; }];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"上传" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        [[XPPRepoAPI shared] uploadData:data toPath:path message:[NSString stringWithFormat:@"上传 %@",url.lastPathComponent] completion:^(NSError *e){
-            [self alert:e?@"上传失败":@"提交成功" message:e.localizedDescription?:@"已提交 GitHub，软件源仓库 Actions 将按现有流程处理。"];
-        }];
-    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."]){[self showMessage:@"目录名称无效" message:@"请输入不含斜杠的插件目录名称。"] ;return;} NSString *path=[NSString stringWithFormat:@"pool/old/%@/%@",folder,name]; [self confirmAndUploadData:data path:path message:@"归档历史版本 DEB"]; }]];
     [self presentViewController:a animated:YES completion:nil];
 }
-- (void)listMetadata {
-    [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *e){
-        if(e){[self alert:@"读取失败" message:e.localizedDescription];return;}
-        NSMutableArray *names=[NSMutableArray array];
-        for(NSDictionary *item in items) if([item[@"type"] isEqual:@"file"] && [item[@"name"] hasSuffix:@".json"]) [names addObject:item[@"name"]];
-        [self alert:@"Metadata 文件" message:names.count?[names componentsJoinedByString:@"\n"]:@"目录中暂未发现 JSON 文件。"];
+- (void)confirmAndUploadData:(NSData *)data path:(NSString *)path message:(NSString *)message {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"确认上传" message:[NSString stringWithFormat:@"目标：%@\n大小：%.2f MB\n\n若目标路径已存在，抽象派会拒绝上传，避免意外覆盖。",path,(double)data.length/1048576.0] preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"上传并提交" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self uploadData:data path:path message:message]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)uploadData:(NSData *)data path:(NSString *)path message:(NSString *)message {
+    [self showBusy:@"正在上传并提交 GitHub…"];
+    [[XPPRepoAPI shared] uploadData:data toPath:path message:message completion:^(NSError *e){ [self hideBusy]; if(e){[self showMessage:@"上传失败" message:e.localizedDescription];return;} [self showMessage:@"提交成功" message:[NSString stringWithFormat:@"已提交：%@\nGitHub Actions 将自动生成 Sileo 索引并部署。可稍后查看构建状态。",path]]; }];
+}
+- (void)manageMetadata:(PSSpecifier *)specifier {
+    [self showBusy:@"正在读取 metadata/packages…"];
+    [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} NSMutableArray *json=[NSMutableArray array]; for(NSDictionary *item in items) if([item[@"type"] isEqual:@"file"] && [item[@"name"] hasSuffix:@".json"]) [json addObject:item];
+        UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Metadata 信息维护" message:@"选择 JSON 文件编辑，或新建资料。" preferredStyle:UIAlertControllerStyleActionSheet];
+        for(NSDictionary *item in json){ NSString *path=item[@"path"]; [sheet addAction:[UIAlertAction actionWithTitle:item[@"name"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self editMetadataAtPath:path]; }]]; }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"新建 Metadata JSON" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self createMetadata]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]]; UIPopoverPresentationController *pop=sheet.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:sheet animated:YES completion:nil];
     }];
 }
-- (void)checkBuild {
-    [[XPPRepoAPI shared] latestWorkflowStatus:^(NSDictionary *run,NSError *e){
-        if(e){[self alert:@"查询失败" message:e.localizedDescription];return;}
-        if(!run){[self alert:@"暂无记录" message:@"仓库尚未返回 Actions 运行记录。"];return;}
-        NSString *msg=[NSString stringWithFormat:@"工作流：%@\n状态：%@\n结果：%@",run[@"name"]?:@"—",run[@"status"]?:@"—",run[@"conclusion"]?:@"运行中"];
-        [self alert:@"最近 Actions" message:msg];
-    }];
+- (void)createMetadata {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"新建资料" message:@"请输入准确的软件包标识（Package 字段）。" preferredStyle:UIAlertControllerStyleAlert]; [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"com.example.package";}];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSString *pid=[(a.textFields.firstObject.text?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; if(!pid.length)return; if([pid containsString:@"/"] || [pid containsString:@".."]){[self showMessage:@"软件包标识无效" message:@"Package 标识不能包含路径分隔符。"] ;return;} self.selectedMetadataPath=[NSString stringWithFormat:@"metadata/packages/%@.json",pid]; self.selectedMetadataSHA=nil; [self editMetadataText:@{@"软件包标识":pid}]; }]]; [self presentViewController:a animated:YES completion:nil];
 }
+- (void)editMetadataAtPath:(NSString *)path {
+    [self showBusy:@"正在读取 JSON…"];
+    [[XPPRepoAPI shared] fetchTextFile:path completion:^(NSString *content,NSString *sha,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} self.selectedMetadataPath=path; self.selectedMetadataSHA=sha; NSData *d=[content dataUsingEncoding:NSUTF8StringEncoding]; NSDictionary *obj=[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]; if(![obj isKindOfClass:NSDictionary.class]){[self showMessage:@"JSON 格式错误" message:@"无法解析该资料文件。"];return;} [self editMetadataText:obj]; }];
+}
+- (void)editMetadataText:(NSDictionary *)metadata {
+    NSArray *keys=@[@"软件包标识",@"插件名称",@"当前版本",@"插件图标",@"插件介绍",@"支持的系统",@"上传日期"];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"编辑 Metadata" message:@"填写常用字段；更新日志、旧版本等复杂内容可用高级 JSON 编辑器完整维护。" preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *key in keys){ [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=key; id v=metadata[key]; if([v isKindOfClass:NSString.class])f.text=v; f.clearButtonMode=UITextFieldViewModeWhileEditing; }]; }
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"高级 JSON 编辑" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self advancedJSONEditor:metadata]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ NSMutableDictionary *updated=[metadata mutableCopy]; for(NSUInteger i=0;i<keys.count;i++){NSString *v=[a.textFields[i].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@""; if(v.length)updated[keys[i]]=v; else [updated removeObjectForKey:keys[i]];} [self saveMetadata:updated]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)advancedJSONEditor:(NSDictionary *)metadata {
+    NSString *json=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:nil] encoding:NSUTF8StringEncoding];
+    UIViewController *vc=[UIViewController new]; vc.title=@"JSON 编辑器"; vc.view.backgroundColor=UIColor.systemBackgroundColor; UITextView *tv=[UITextView new]; tv.translatesAutoresizingMaskIntoConstraints=NO; tv.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular]; tv.text=json; tv.autocapitalizationType=UITextAutocapitalizationTypeNone; tv.autocorrectionType=UITextAutocorrectionTypeNo; tv.spellCheckingType=UITextSpellCheckingTypeNo; [vc.view addSubview:tv]; [NSLayoutConstraint activateConstraints:@[[tv.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],[tv.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-8],[tv.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor constant:8],[tv.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor constant:-8]]]; vc.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveAdvancedJSON:)]; objc_setAssociatedObject(self,@selector(saveAdvancedJSON:),tv,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [self.navigationController pushViewController:vc animated:YES];
+}
+- (void)saveAdvancedJSON:(id)sender {
+    UITextView *tv=objc_getAssociatedObject(self,@selector(saveAdvancedJSON:)); NSData *d=[tv.text dataUsingEncoding:NSUTF8StringEncoding]; NSError *e=nil; id obj=[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:&e];
+    if(![obj isKindOfClass:NSDictionary.class]){[self showMessage:@"JSON 无效" message:e.localizedDescription?:@"顶层必须是 JSON 对象。"];return;}
+    [self saveMetadata:obj];
+}
+- (void)saveMetadata:(NSDictionary *)metadata {
+    NSString *pid=metadata[@"软件包标识"]; if(![pid isKindOfClass:NSString.class]||!pid.length){[self showMessage:@"缺少软件包标识" message:@"必须填写与 DEB Control 的 Package 完全一致的值。"];return;}
+    if([pid containsString:@"/"]||[pid containsString:@".."]){[self showMessage:@"软件包标识无效" message:@"Package 不能包含路径分隔符。"];return;}
+    NSError *e=nil; NSData *d=[NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]; if(!d){[self showMessage:@"JSON 编码失败" message:e.localizedDescription];return;}
+    NSString *text=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; NSString *path=self.selectedMetadataPath?:[NSString stringWithFormat:@"metadata/packages/%@.json",pid];
+    [self showBusy:@"正在保存 Metadata…"]; [[XPPRepoAPI shared] saveText:text toPath:path sha:self.selectedMetadataSHA message:@"维护插件 Metadata 资料" completion:^(NSError *err){[self hideBusy]; if(!err) self.selectedMetadataSHA=nil; [self showMessage:err?@"保存失败":@"保存成功" message:err.localizedDescription?:[NSString stringWithFormat:@"%@ 已提交。仓库 Actions 将重新生成详情页。",path]];}];
+}
+- (void)checkBuildStatus:(PSSpecifier *)specifier {
+    [self showBusy:@"正在查询 GitHub Actions…"];
+    [[XPPRepoAPI shared] latestWorkflowStatus:^(NSDictionary *run,NSError *e){[self hideBusy]; if(e){[self showMessage:@"查询失败" message:e.localizedDescription];return;} if(!run){[self showMessage:@"暂无构建记录" message:@"仓库尚未返回 Actions 运行记录。"] ;return;} NSString *message=[NSString stringWithFormat:@"工作流：%@\n状态：%@\n结果：%@\n分支：%@\n提交：%@",run[@"name"]?:@"—",run[@"status"]?:@"—",run[@"conclusion"]?:@"运行中",run[@"head_branch"]?:@"—",[run[@"head_sha"] description]?:@"—"]; UIAlertController *a=[UIAlertController alertControllerWithTitle:@"最近构建" message:message preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]]; [a addAction:[UIAlertAction actionWithTitle:@"打开 GitHub Actions" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/oliixwxiilo/oliixwxiilo.github.io/actions"] options:@{} completionHandler:nil];}]]; [self presentViewController:a animated:YES completion:nil];}];
+}
+- (void)showBusy:(NSString *)message {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"请稍候" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIActivityIndicatorView *v=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium]; v.translatesAutoresizingMaskIntoConstraints=NO; [v startAnimating]; [a.view addSubview:v];
+    [NSLayoutConstraint activateConstraints:@[[v.centerXAnchor constraintEqualToAnchor:a.view.centerXAnchor],[v.bottomAnchor constraintEqualToAnchor:a.view.bottomAnchor constant:-24]]];
+    objc_setAssociatedObject(self,@selector(hideBusy),a,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [self presentViewController:a animated:YES completion:nil];
+}
+- (void)hideBusy { UIAlertController *a=objc_getAssociatedObject(self,@selector(hideBusy)); if(a.presentingViewController)[a dismissViewControllerAnimated:NO completion:nil]; }
 @end
