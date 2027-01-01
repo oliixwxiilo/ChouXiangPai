@@ -2,7 +2,7 @@
 
 **丑象派** 是面向 iOS 越狱环境的桌面独立应用，用于管理 GitHub 上的 Sileo 软件源，使用 GitHub REST API，不需要在设备上执行 Git clone。
 
-> 当前源码版本为 0.7.0 开发版。已改为桌面 App，并配置 Rootless / RootHide 双构建；仍需等待 CI 构建结果及目标设备实测，不应视为已验证稳定版。
+> 当前源码版本为 0.7.0。已改为桌面 App，Rootless / RootHide 两种 DEB 均已通过 GitHub Actions 构建及包结构验证；目标设备安装、启动和功能回归仍待实测。
 
 ## 应用功能
 
@@ -50,7 +50,7 @@ Token 只保存在设备 Keychain。不要将 Token 提交到仓库或分享给�
 
 ## 尚待实现 / 验证
 
-- 0.7.0 桌面 App 的 Rootless / RootHide CI 构建及目标设备安装、启动和功能回归测试。
+- 0.7.0 桌面 App 的 Rootless / RootHide CI 构建与 DEB 包结构验证已通过；目标设备安装、启动和功能回归测试仍待完成。
 
 - `更新日志` 等嵌套数组结构保留在高级 JSON 编辑器中维护；保存时会保留未在常用表单中编辑的其他字段。
 - 批量上传与批量管理。
