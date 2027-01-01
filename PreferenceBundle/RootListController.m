@@ -96,6 +96,77 @@
 }
 @end
 
+@interface XPMetadataListController : UITableViewController
+@property(nonatomic,strong) NSArray<NSDictionary *> *entries;
+@property(nonatomic,copy) void (^selectedHandler)(NSString *path);
+@property(nonatomic,copy) void (^createHandler)(void);
+@end
+
+@implementation XPMetadataListController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title=@"Metadata 管理";
+    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    self.tableView.rowHeight=62;
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(createMetadata)];
+    self.refreshControl=[UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(reloadMetadata) forControlEvents:UIControlEventValueChanged];
+    [self reloadMetadata];
+}
+- (void)createMetadata { if(self.createHandler)self.createHandler(); }
+- (void)reloadMetadata {
+    if(!self.refreshControl.isRefreshing)[self.refreshControl beginRefreshing];
+    [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *error) {
+        [self.refreshControl endRefreshing];
+        if(error) {
+            UIAlertController *a=[UIAlertController alertControllerWithTitle:@"读取 Metadata 失败" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self reloadMetadata];}]];
+            [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:a animated:YES completion:nil];
+            return;
+        }
+        NSMutableArray *json=[NSMutableArray array];
+        for(NSDictionary *item in items) {
+            NSString *name=item[@"name"];
+            if([item[@"type"] isEqual:@"file"] && [name isKindOfClass:NSString.class] && name.pathExtension.length && [name.pathExtension.lowercaseString isEqual:@"json"]) [json addObject:item];
+        }
+        [json sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
+            return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+        }];
+        self.entries=json;
+        self.tableView.backgroundView=nil;
+        if(!json.count) {
+            UILabel *empty=[UILabel new];
+            empty.text=@"暂无 Metadata，点击右上角 + 新建";
+            empty.textColor=UIColor.secondaryLabelColor;
+            empty.textAlignment=NSTextAlignmentCenter;
+            empty.numberOfLines=0;
+            self.tableView.backgroundView=empty;
+        }
+        [self.tableView reloadData];
+    }];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.entries.count; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier=@"XPMetadataEntry";
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:identifier];
+    if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    NSDictionary *item=self.entries[indexPath.row];
+    cell.textLabel.text=item[@"name"]?:@"未知 JSON";
+    cell.textLabel.numberOfLines=2;
+    cell.detailTextLabel.text=item[@"path"]?:@"metadata/packages";
+    cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    cell.imageView.image=[UIImage systemImageNamed:@"doc.text"];
+    cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *path=self.entries[indexPath.row][@"path"];
+    if(path.length && self.selectedHandler)self.selectedHandler(path);
+}
+@end
+
 @interface ChouXiangPaiPrefs : PSListController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSString *uploadDirectory;
 @property(nonatomic,strong) NSString *selectedMetadataPath;
@@ -179,7 +250,8 @@
     [a addAction:[UIAlertAction actionWithTitle:@"替换文件（需确认）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self replaceRepositoryFileAtPath:path sha:sha image:image];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"删除文件（不可撤销）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self confirmDeletePath:path sha:sha];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIPopoverPresentationController *pop=a.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:a animated:YES completion:nil];
+    UIViewController *presenter=self.navigationController.topViewController?:self;
+    UIPopoverPresentationController *pop=a.popoverPresentationController; pop.sourceView=presenter.view; pop.sourceRect=CGRectMake(presenter.view.bounds.size.width/2,presenter.view.bounds.size.height/2,1,1); [presenter presentViewController:a animated:YES completion:nil];
 }
 - (void)previewImageAtPath:(NSString *)path sha:(NSString *)sha {
     [self showBusy:@"正在下载图片预览…"];
@@ -202,13 +274,15 @@
 }
 
 - (void)manageMetadata:(PSSpecifier *)specifier {
-    [self showBusy:@"正在读取 metadata/packages…"];
-    [[XPPRepoAPI shared] listDirectory:@"metadata/packages" completion:^(NSArray *items,NSError *e){ [self hideBusy]; if(e){[self showMessage:@"读取失败" message:e.localizedDescription];return;} NSMutableArray *json=[NSMutableArray array]; for(NSDictionary *item in items) if([item[@"type"] isEqual:@"file"] && [item[@"name"] hasSuffix:@".json"]) [json addObject:item];
-        UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Metadata 信息维护" message:@"选择 JSON 文件编辑，或新建资料。" preferredStyle:UIAlertControllerStyleActionSheet];
-        for(NSDictionary *item in json){ NSString *path=item[@"path"]; [sheet addAction:[UIAlertAction actionWithTitle:item[@"name"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self editMetadataAtPath:path]; }]]; }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"新建 Metadata JSON" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self createMetadata]; }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]]; UIPopoverPresentationController *pop=sheet.popoverPresentationController; pop.sourceView=self.view; pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1); [self presentViewController:sheet animated:YES completion:nil];
-    }];
+    XPMetadataListController *list=[XPMetadataListController new];
+    __weak typeof(self) weakSelf=self;
+    list.selectedHandler=^(NSString *path){[weakSelf editMetadataAtPath:path];};
+    list.createHandler=^{[weakSelf createMetadata];};
+    if(self.navigationController)[self.navigationController pushViewController:list animated:YES];
+    else {
+        UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:list];
+        [self presentViewController:nav animated:YES completion:nil];
+    }
 }
 - (void)createMetadata {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"新建资料" message:@"请输入准确的软件包标识（Package 字段）。" preferredStyle:UIAlertControllerStyleAlert]; [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"com.example.package";}];
