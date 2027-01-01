@@ -349,7 +349,7 @@
     [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
 }
 - (void)openGitHubWebUpload:(id)sender {
-    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"GitHub 网页上传" message:@"将在丑象派内部打开 GitHub 官方网页。首次使用需要在此页面登录 GitHub；登录状态由 WKWebView 保存，与 Safari 登录状态分开。上传和提交由 GitHub 网页完成。请选择目标目录。" preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"GitHub 网页上传" message:@"将在丑象派内部打开 GitHub 官方网页。首次使用时，如页面要求，请直接在 GitHub 页面完成登录。上传和提交由 GitHub 网页完成。请选择目标目录。" preferredStyle:UIAlertControllerStyleActionSheet];
     [choice addAction:[UIAlertAction actionWithTitle:@"pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self presentGitHubWebUploadForDirectory:@"pool/main"]; }]];
     [choice addAction:[UIAlertAction actionWithTitle:@"pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self promptGitHubWebOldDirectory]; }]];
     [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -370,7 +370,11 @@
     [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)presentGitHubWebUploadForDirectory:(NSString *)directory {
-    NSString *encoded=[directory stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]];
+    NSMutableCharacterSet *allowed=[NSCharacterSet.URLPathAllowedCharacterSet mutableCopy];
+    [allowed removeCharactersInString:@"?#%"];
+    NSMutableArray *encodedParts=[NSMutableArray array];
+    for(NSString *part in [directory componentsSeparatedByString:@"/"]) [encodedParts addObject:[part stringByAddingPercentEncodingWithAllowedCharacters:allowed]?:part];
+    NSString *encoded=[encodedParts componentsJoinedByString:@"/"];
     NSString *address=[NSString stringWithFormat:@"https://github.com/oliixwxiilo/oliixwxiilo.github.io/upload/main/%@/",encoded?:@""];
     NSURL *url=[NSURL URLWithString:address];
     if(!url) {
@@ -409,168 +413,11 @@
     }
     [self continueWithPickedDocumentURL:urls.firstObject];
 }
-- (BOOL)takeBatchSecurityScopeForURL:(NSURL *)url {
-    NSMutableDictionary *scopes=objc_getAssociatedObject(self,@selector(handlePickedDocumentURLs:));
-    NSString *key=url.absoluteString?:url.path;
-    BOOL started=[scopes[key] boolValue];
-    if(started) scopes[key]=@NO;
-    return started;
-}
-- (void)finishBatchSecurityScopesForURLs:(NSArray<NSURL *> *)urls {
-    NSMutableDictionary *scopes=objc_getAssociatedObject(self,@selector(handlePickedDocumentURLs:));
-    for(NSURL *url in urls) {
-        NSString *key=url.absoluteString?:url.path;
-        if([scopes[key] boolValue]) [url stopAccessingSecurityScopedResource];
-    }
-    objc_setAssociatedObject(self,@selector(handlePickedDocumentURLs:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
     [self continueWithPickedDocumentURL:url];
 }
-- (void)handlePickedDocumentURLs:(NSArray<NSURL *> *)urls {
-    if(!urls.count) return;
-    if([self.uploadDirectory isEqual:@"pool/main"]) {
-        UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"批量上传 DEB" message:[NSString stringWithFormat:@"已选择 %lu 个文件。请选择上传目录。",(unsigned long)urls.count] preferredStyle:UIAlertControllerStyleActionSheet];
-        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/main（当前版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            [self confirmBatchUploadURLs:urls destinationDirectory:@"pool/main" message:@"批量发布软件包"];
-        }]];
-        [choice addAction:[UIAlertAction actionWithTitle:@"上传到 pool/old（历史版本）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            [self promptBatchOldDirectoryForURLs:urls];
-        }]];
-        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){ [self finishBatchSecurityScopesForURLs:urls]; }]];
-        UIPopoverPresentationController *pop=choice.popoverPresentationController;
-        pop.sourceView=self.view;
-        pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
-        [[self visiblePresenter] presentViewController:choice animated:YES completion:nil];
-    } else {
-        [self confirmBatchUploadURLs:urls destinationDirectory:self.uploadDirectory?:@"assets/icons" message:@"批量更新软件源图标"];
-    }
-}
-- (void)promptBatchOldDirectoryForURLs:(NSArray<NSURL *> *)urls {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"历史版本目录" message:@"请输入插件名称目录，所选文件会依次上传到 pool/old/插件名称/。" preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.placeholder=@"插件名称"; }];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){ [self finishBatchSecurityScopesForURLs:urls]; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        NSString *folder=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if(!folder.length || [folder containsString:@"/"] || [folder containsString:@".."] || [folder isEqualToString:@"."]) {
-            [self finishBatchSecurityScopesForURLs:urls];
-            [self showMessage:@"目录名称无效" message:@"请输入不含斜杠或路径符号的插件目录名称。"];
-            return;
-        }
-        NSString *directory=[NSString stringWithFormat:@"pool/old/%@",folder];
-        [self confirmBatchUploadURLs:urls destinationDirectory:directory message:@"批量归档历史版本 DEB"];
-    }]];
-    [[self visiblePresenter] presentViewController:a animated:YES completion:nil];
-}
-- (void)confirmBatchUploadURLs:(NSArray<NSURL *> *)urls destinationDirectory:(NSString *)directory message:(NSString *)message {
-    NSMutableArray *names=[NSMutableArray array];
-    NSUInteger shown=MIN(urls.count,8);
-    for(NSUInteger i=0;i<shown;i++) [names addObject:urls[i].lastPathComponent?:@"未命名文件"];
-    NSString *list=[names componentsJoinedByString:@"\n"];
-    if(urls.count>shown) list=[list stringByAppendingFormat:@"\n另有 %lu 个文件",(unsigned long)(urls.count-shown)];
-    NSString *detail=[NSString stringWithFormat:@"共 %lu 个文件\n目标目录：%@\n\n%@\n\n先读取并暂存全部文件，检查目标路径后，最后只创建一个 Commit、更新一次分支。已存在的同名文件会跳过，不会覆盖。",(unsigned long)urls.count,directory,list];
-    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"确认批量暂存" message:detail preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){ [self finishBatchSecurityScopesForURLs:urls]; }]];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"开始暂存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        NSMutableArray *items=[NSMutableArray array];
-        NSMutableArray *failures=[NSMutableArray array];
-        [self prepareBatchURLs:urls index:0 destinationDirectory:directory items:items failures:failures message:message];
-    }]];
-    [[self visiblePresenter] presentViewController:confirm animated:YES completion:nil];
-}
-- (void)prepareBatchURLs:(NSArray<NSURL *> *)urls index:(NSUInteger)index destinationDirectory:(NSString *)directory items:(NSMutableArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures message:(NSString *)message {
-    if(index>=urls.count) {
-        [self finishBatchSecurityScopesForURLs:urls];
-        if(!items.count) {
-            [self showMessage:@"没有可提交的文件" message:[failures componentsJoinedByString:@"\n"]];
-            return;
-        }
-        [self presentBatchStagingReviewForItems:items failures:failures totalCount:urls.count message:message directory:directory];
-        return;
-    }
-    NSURL *url=urls[index];
-    NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"未命名文件";
-    NSString *ext=url.pathExtension.lowercaseString;
-    if([directory isEqual:@"assets/icons"] && ![@[@"png",@"jpg",@"jpeg",@"webp"] containsObject:ext]) {
-        BOOL skippedScope=[self takeBatchSecurityScopeForURL:url];
-        if(skippedScope) [url stopAccessingSecurityScopedResource];
-        [failures addObject:[NSString stringWithFormat:@"失败：%@（图片格式不支持）",name]];
-        [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
-        return;
-    }
-    [self showBusy:[NSString stringWithFormat:@"正在读取第 %lu/%lu 个文件：%@",(unsigned long)(index+1),(unsigned long)urls.count,name]];
-    BOOL scopeStarted=[self takeBatchSecurityScopeForURL:url];
-    [self readPickedFileAtURL:url securityScopeStarted:scopeStarted completion:^(NSData *data,NSError *readError) {
-        [self hideBusy];
-        if(!data.length) {
-            [failures addObject:[NSString stringWithFormat:@"失败：%@（读取失败：%@）",name,readError.localizedDescription?:@"无法读取文件"]];
-        } else {
-            NSString *target=[directory stringByAppendingPathComponent:name];
-            [items addObject:@{@"name":name,@"path":target,@"data":data}];
-        }
-        [self prepareBatchURLs:urls index:index+1 destinationDirectory:directory items:items failures:failures message:message];
-    }];
-}
-- (void)presentBatchStagingReviewForItems:(NSMutableArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures totalCount:(NSUInteger)totalCount message:(NSString *)message directory:(NSString *)directory {
-    NSMutableArray *rows=[NSMutableArray array];
-    for(NSUInteger i=0;i<items.count;i++) {
-        NSDictionary *item=items[i];
-        double size=[item[@"data"] length]/1048576.0;
-        [rows addObject:[NSString stringWithFormat:@"%lu. %@  ·  %.2f MB\n%@",(unsigned long)(i+1),item[@"name"]?:@"未命名文件",size,item[@"path"]?:@""]];
-    }
-    NSString *detail=[NSString stringWithFormat:@"目标目录：%@\n待提交：%lu 个文件\n\n%@\n\n点选文件可将其移出本次提交。确认后所有文件只会产生一次 Git 提交。",(directory?:@""),(unsigned long)items.count,[rows componentsJoinedByString:@"\n\n"]];
-    UIAlertController *review=[UIAlertController alertControllerWithTitle:@"提交前检查暂存清单" message:detail preferredStyle:UIAlertControllerStyleActionSheet];
-    for(NSUInteger i=0;i<items.count;i++) {
-        NSDictionary *item=items[i];
-        NSString *name=item[@"name"]?:@"未命名文件";
-        NSString *actionTitle=[NSString stringWithFormat:@"移除：%@",name];
-        if(actionTitle.length>52) actionTitle=[[actionTitle substringToIndex:49] stringByAppendingString:@"…"];
-        [review addAction:[UIAlertAction actionWithTitle:actionTitle style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-            NSMutableArray *remaining=[items mutableCopy];
-            NSDictionary *removed=remaining[i];
-            [remaining removeObjectAtIndex:i];
-            [failures addObject:[NSString stringWithFormat:@"已移除：%@（未提交）",removed[@"path"]?:name]];
-            if(!remaining.count) {
-                [self showMessage:@"暂存清单为空" message:@"所有文件均已移除，本次没有提交任何内容。"];
-                return;
-            }
-            [self presentBatchStagingReviewForItems:remaining failures:failures totalCount:totalCount message:message directory:directory];
-        }]];
-    }
-    [review addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [review addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"确认并一次性提交（%lu 个）",(unsigned long)items.count] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [self commitBatchItems:items failures:failures totalCount:totalCount message:message];
-    }]];
-    UIPopoverPresentationController *pop=review.popoverPresentationController;
-    pop.sourceView=self.view;
-    pop.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height/2,1,1);
-    [[self visiblePresenter] presentViewController:review animated:YES completion:nil];
-}
-- (void)commitBatchItems:(NSArray<NSDictionary *> *)items failures:(NSMutableArray<NSString *> *)failures totalCount:(NSUInteger)totalCount message:(NSString *)message {
-    [self showBusy:[NSString stringWithFormat:@"正在暂存 %lu 个文件并一次性提交…",(unsigned long)items.count]];
-    [[XPPRepoAPI shared] uploadBatchItems:items message:message completion:^(NSArray<NSDictionary *> *results,NSError *commitError) {
-        [self hideBusy];
-        NSUInteger succeeded=0;
-        NSMutableArray *lines=[failures mutableCopy];
-        for(NSDictionary *result in results) {
-            NSString *path=result[@"path"]?:@"未知路径";
-            if([result[@"success"] boolValue]) {
-                succeeded++;
-                [lines addObject:[NSString stringWithFormat:@"成功：%@",path]];
-            } else {
-                [lines addObject:[NSString stringWithFormat:@"失败：%@（%@）",path,result[@"error"]?:@"暂存失败"]];
-            }
-        }
-        if(commitError) [lines addObject:[NSString stringWithFormat:@"提交失败：%@",commitError.localizedDescription?:@"未知错误"]];
-        NSString *details=[lines componentsJoinedByString:@"\n"];
-        NSString *title=succeeded==totalCount?@"批量上传完成":(succeeded?@"批量上传已结束（部分失败）":@"批量上传失败");
-        NSString *summary=[NSString stringWithFormat:@"共 %lu 个，成功 %lu 个，失败 %lu 个。\n本批次只执行一次分支提交。\n\n%@",(unsigned long)totalCount,(unsigned long)succeeded,(unsigned long)(totalCount-succeeded),details];
-        if(!commitError && succeeded && [self.activePresenter isKindOfClass:XPRepoBrowserController.class]) [(XPRepoBrowserController *)self.activePresenter reloadDirectory];
-        [self showMessage:title message:summary];
-    }];
-}
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    objc_setAssociatedObject(self,@selector(handleImportedCopyURL:),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // No retained batch state; the single-file picker can simply be dismissed.
 }
 - (void)readPickedFileAtURL:(NSURL *)url securityScopeStarted:(BOOL)access completion:(void (^)(NSData *data, NSError *error))completion {
     NSObject *finishLock=[NSObject new];
